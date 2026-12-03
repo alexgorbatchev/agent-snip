@@ -7,6 +7,7 @@ permissions:
 jobs:
   package:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, suffix: linux_amd64 }
@@ -17,6 +18,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Select the macOS SDK for ScreenCaptureKit bindings
+        if: runner.os == 'macOS'
+        run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -25,7 +31,6 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           SUFFIX: ${{ matrix.suffix }}
-          MACOSX_DEPLOYMENT_TARGET: '14.0'
         run: |
           set -eu
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')

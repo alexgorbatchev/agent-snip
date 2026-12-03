@@ -1,8 +1,11 @@
 ---
 name: agent-snip
 description: Capture visible windows and screens, fit and annotate PNGs, and measure visual differences from the terminal.
+author: alexgorbatchev
 metadata:
-  last_modified: 2026-12-03 10:00
+  created_on: 2026-12-03 10:00
+  status: current
+  last_modified: 2026-12-03 12:20
 ---
 
 Use `AGENT=1` for JSON results and command-tree help. Start with `agent-snip window list`, then pass the visible window ID to `agent-snip screen capture --window ID`. Capture regions are display points. Image coordinates are source pixels and start at the top left. Use the reported sizes and scale factors when mapping measurements back to the original.
@@ -11,7 +14,27 @@ Use `agent-snip image fit` for a smaller copy or viewport tiles, `agent-snip ima
 
 Use `agent-snip image diff` on equal-sized PNGs. The result contains changed regions, classifications and pixel counts. The third panel shows changed pixels in color and frames the detected regions. Exit 1 means the configured pixel budget was exceeded. Exit 2 indicates an error.
 
-Apply `agent-snip image mark` flags in order. Color persists until changed. A JSON spec is an array of objects such as `[{"tool":"color","value":"blue"},{"tool":"text","value":"20,30,Inspect this"}]`. Pass `--spec -` to read stdin. The default result is beside the input as `<stem>.marked.png`. Pixelation can preserve recognizable shapes.
+## Annotation JSON spec
+
+Use `agent-snip image mark INPUT --spec FILE` or pass `--spec -` to read JSON from stdin. The default result is beside the input as `<stem>.marked.png`.
+
+Supply an array of objects. Each object has exactly two required string fields, `tool` and `value`. Operations run in array order at the position of `--spec` among the command-line flags. Color and step numbering carry across flags and specs. Supply at least one operation overall.
+
+| Tool | Value | Effect |
+| --- | --- | --- |
+| `box` or `rect` | `x,y,width,height` | Outline a rectangle. |
+| `circle` | `x,y,width,height` | Inscribe an ellipse in the rectangle. |
+| `arrow` | `x1,y1,x2,y2` | Draw from the first point to an arrowhead at the second. |
+| `step` | `x,y` | Center a numbered marker here. The first is 1. |
+| `text` | `x,y,label` | Draw a label from its top-left anchor. Everything after the second comma is text. |
+| `blur` | `x,y,width,height` | Pixelate the rectangle in blocks up to 12×12 pixels. Shapes may remain recognizable. |
+| `color` | `red`, `green`, `blue`, `yellow`, `black`, `white`, or `#RRGGBB` | Set the drawing color for subsequent marks. Starts red. |
+
+Use nonnegative integer coordinates in source pixels, measured from the top left. Points must be inside the image. Rectangles need positive width and height and must fit entirely inside it. Marks draw at the supplied positions and can overlap.
+
+```json
+[{"tool":"color","value":"blue"},{"tool":"arrow","value":"10,30,48,30"},{"tool":"text","value":"60,20,Save, then exit"}]
+```
 
 ## Command reference
 

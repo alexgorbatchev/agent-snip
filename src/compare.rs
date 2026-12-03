@@ -1,0 +1,111 @@
+use super::*;
+use blazediff_shared::Image;
+pub fn diff(
+    before: &Path,
+    after: &Path,
+    out: &Path,
+    stack: bool,
+    dir: Option<&Path>,
+    threshold: f32,
+    limit: Option<u32>,
+) -> Result<(Value, bool)> {
+    ensure!(
+        (0.0..=1.0).contains(&threshold),
+        "threshold must be between 0 and 1"
+    );
+    let a = read(before)?;
+    let b = read(after)?;
+    let (w, h) = a.dimensions();
+    ensure!(b.dimensions() == (w, h), "image dimensions must match");
+    let convert = |img: &RgbaImage| Image {
+        width: w,
+        height: h,
+        data: img.as_raw().clone(),
+    };
+    let (left, right) = (convert(&a), convert(&b));
+    let mut mask = Image::new(w, h);
+    let opt = blazediff_interpret::mask_options(&blazediff::DiffOptions {
+        threshold: threshold.into(),
+        ..Default::default()
+    });
+    let result = blazediff::diff(&left, &right, Some(&mut mask), &opt)?;
+    let analysis = blazediff_interpret::interpret(
+        &left,
+        &right,
+        blazediff_interpret::ChangeSource::Diff {
+            result: &result,
+            output: &mask,
+        },
+    )?;
+    let mut viz = b.clone();
+    for (pixel, signal) in viz.pixels_mut().zip(mask.data.as_chunks::<4>().0) {
+        if signal[0] == signal[1] && signal[1] == signal[2] {
+            let gray =
+                ((u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2])) / 3) as u8;
+            *pixel = image::Rgba([gray / 2 + 120, gray / 2 + 120, gray / 2 + 120, 255]);
+        }
+    }
+    for r in &analysis.regions {
+        let b = r.bbox;
+        let color = image::Rgba([187, 48, 73, 255]);
+        for x in b.x..b.x + b.width {
+            viz.put_pixel(x, b.y, color);
+            viz.put_pixel(x, b.y + b.height - 1, color);
+        }
+        for y in b.y..b.y + b.height {
+            viz.put_pixel(b.x, y, color);
+            viz.put_pixel(b.x + b.width - 1, y, color);
+        }
+    }
+    let panel = w.max(64);
+    let (cw, ch) = if stack {
+        (panel, (h + 28) * 3)
+    } else {
+        (panel * 3, h + 28)
+    };
+    sized(cw, ch)?;
+    let mut composite = RgbaImage::from_pixel(cw, ch, image::Rgba([31, 38, 52, 255]));
+    for (n, (title, img)) in [("Before", &a), ("After", &b), ("Diff", &viz)]
+        .into_iter()
+        .enumerate()
+    {
+        let (x, y) = if stack {
+            (0, n as u32 * (h + 28))
+        } else {
+            (n as u32 * panel, 0)
+        };
+        paint::label(
+            &mut composite,
+            x as i32 + 6,
+            y as i32 + 4,
+            title,
+            [255; 3],
+            18.,
+        );
+        imageops::replace(&mut composite, img, x.into(), (y + 28).into())
+    }
+    let mut v = save(&composite, out)?;
+    v["analysis"] = serde_json::to_value(&analysis)?;
+    if let Some(dir) = dir {
+        std::fs::create_dir_all(dir)?;
+        let mut pairs = vec![];
+        let mut regions = analysis.regions.iter().collect::<Vec<_>>();
+        regions.sort_by_key(|r| std::cmp::Reverse(r.pixel_count));
+        for (n, r) in regions.into_iter().take(10).enumerate() {
+            let mut pair = json!({});
+            for (name, img) in [("before", &a), ("after", &b)] {
+                let b = r.bbox;
+                let x = b.x.saturating_sub(96);
+                let y = b.y.saturating_sub(12);
+                let right = (b.x + b.width + 96).min(w);
+                let bottom = (b.y + b.height + 12).min(h);
+                let crop = imageops::crop_imm(img, x, y, right - x, bottom - y).to_image();
+                pair["box"] = json!([x, y, right - x, bottom - y]);
+                pair[name] = save(&crop, &dir.join(format!("region-{}-{name}.png", n + 1)))?;
+            }
+            pairs.push(pair)
+        }
+        v["crops"] = json!(pairs)
+    }
+    Ok((v, limit.is_some_and(|n| analysis.diff_count > n)))
+}

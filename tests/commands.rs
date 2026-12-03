@@ -1,0 +1,238 @@
+use image::{Rgba, RgbaImage};
+use serde_json::Value;
+use std::process::{Command, Output};
+
+const SOURCE: &str = "tests/fixtures/before.png";
+const AFTER: &str = "tests/fixtures/after.png";
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_agent-snip"))
+        .args(args)
+        .env("AGENT", "1")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .unwrap()
+}
+fn json(args: &[&str]) -> Value {
+    let o = run(args);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    serde_json::from_slice(&o.stdout).unwrap()
+}
+#[test]
+fn sizing_and_crops() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("out.png");
+    let out = p.to_str().unwrap();
+    let v = json(&[
+        "image",
+        "fit",
+        SOURCE,
+        "--dpi-scale",
+        "2",
+        "--max-edge",
+        "110",
+        "-o",
+        out,
+    ]);
+    assert_eq!(v["original"], serde_json::json!([440, 240]));
+    assert_eq!(v["height"], 60);
+    assert_eq!(v["scale"], 0.25);
+    assert_eq!(v["estimated_tokens"], 12);
+    let tall = d.path().join("tall.png");
+    RgbaImage::from_pixel(8, 80, Rgba([0, 0, 0, 255]))
+        .save(&tall)
+        .unwrap();
+    let v = json(&[
+        "image",
+        "fit",
+        tall.to_str().unwrap(),
+        "--max-edge",
+        "4",
+        "--tile-height",
+        "16",
+        "--overlap",
+        "4",
+        "-o",
+        out,
+    ]);
+    assert_eq!(v["height"], 40);
+    assert_eq!(v["tiles"][2]["y"], 24);
+    let v = json(&[
+        "image",
+        "crop",
+        SOURCE,
+        "--box",
+        "20,102,12,12",
+        "--nearest",
+        "--zoom",
+        "3",
+        "-o",
+        out,
+    ]);
+    assert_eq!(v["width"], 36);
+    let orig = image::open(SOURCE).unwrap().into_rgba8();
+    let crop = image::open(out).unwrap().into_rgba8();
+    for (x, y, px) in crop.enumerate_pixels() {
+        assert_eq!(*px, orig[(20 + x / 3, 102 + y / 3)])
+    }
+    for filter in ["triangle", "lanczos3"] {
+        json(&[
+            "image", "crop", SOURCE, "--box", "2,2,3,3", "--zoom", "2", "--filter", filter, "-o",
+            out,
+        ]);
+    }
+}
+#[test]
+fn overlays_and_order() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("sample.png");
+    let src = p.to_str().unwrap();
+    std::fs::copy(SOURCE, src).unwrap();
+    let v = json(&["image", "grid", src, "--step", "50"]);
+    assert_eq!(v["width"], 475);
+    let spec = d.path().join("ops.json");
+    std::fs::write(
+        &spec,
+        r##"[{"tool":"color","value":"#12ff00"},{"tool":"box","value":"125,125,20,20"}]"##,
+    )
+    .unwrap();
+    json(&[
+        "image",
+        "mark",
+        src,
+        "--box",
+        "10,10,20,20",
+        "--color",
+        "blue",
+        "--box",
+        "60,60,20,20",
+        "--circle",
+        "30,30,40,40",
+        "--arrow",
+        "100,10,120,20",
+        "--step",
+        "200,60",
+        "--step",
+        "240,60",
+        "--text",
+        "14,50,check",
+        "--blur",
+        "320,170,40,30",
+        "--spec",
+        spec.to_str().unwrap(),
+    ]);
+    let marked = image::open(d.path().join("sample.marked.png"))
+        .unwrap()
+        .into_rgba8();
+    for (x, y, rgb) in [
+        (12, 10, [230, 57, 70]),
+        (75, 60, [40, 101, 219]),
+        (132, 125, [18, 255, 0]),
+    ] {
+        assert_eq!(marked[(x, y)].0[..3], rgb)
+    }
+    assert_eq!(marked[(320, 170)], marked[(330, 180)]);
+}
+#[test]
+fn differences_and_measurements() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("diff.png");
+    let out = p.to_str().unwrap();
+    let v = json(&[
+        "image",
+        "diff",
+        SOURCE,
+        SOURCE,
+        "-o",
+        out,
+        "--max-failed-pixels",
+        "0",
+    ]);
+    assert_eq!(v["analysis"]["diffCount"], 0);
+    let o = run(&[
+        "image",
+        "diff",
+        SOURCE,
+        AFTER,
+        "--stack",
+        "--crops-dir",
+        d.path().to_str().unwrap(),
+        "--max-failed-pixels",
+        "0",
+        "-o",
+        out,
+    ]);
+    assert_eq!(o.status.code(), Some(1));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert!(v["crops"].as_array().unwrap().len() >= 2);
+    for r in v["analysis"]["regions"].as_array().unwrap() {
+        assert!(r["pixelCount"].as_u64().unwrap() > 0);
+        assert!(r["changeType"].is_string())
+    }
+    assert_eq!(
+        json(&["image", "probe", "--contrast", "#000000", "#ffffff"])["contrast"],
+        21.0
+    );
+    let v = json(&["image", "probe", SOURCE, "--at", "0,0"]);
+    assert_eq!(v["hex"], "#1E3047");
+    let v = json(&["image", "probe", SOURCE, "--box", "0,0,400,45"]);
+    assert_eq!(v["background"], "#1E3047");
+    assert!(v["horizontal_span"][0].as_u64().unwrap() > 0);
+    assert!(json(&["image", "probe", SOURCE, "--box", "0,0,1,1"])["vertical_span"].is_null());
+}
+#[test]
+fn error_paths_and_modes() {
+    for args in [
+        vec!["image", "crop", SOURCE, "--box", "439,0,2,3"],
+        vec!["image", "fit", SOURCE, "--scale", "NaN"],
+        vec!["image", "grid", SOURCE, "--step", "0"],
+        vec!["image", "mark", SOURCE, "--color", "bad"],
+        vec!["image", "probe", SOURCE, "--at", "999,2"],
+        vec!["image", "mark", SOURCE, "--blur", "0,0,-1,2"],
+        vec![
+            "image",
+            "fit",
+            SOURCE,
+            "--tile-height",
+            "4",
+            "--overlap",
+            "4",
+        ],
+        vec!["skill", "nonsense"],
+    ] {
+        assert!(!run(&args).status.success(), "{args:?}");
+    }
+    #[cfg(target_os = "linux")]
+    for args in [vec!["screen", "capture"], vec!["window", "list"]] {
+        let o = run(&args);
+        assert!(!o.status.success());
+        assert!(String::from_utf8(o.stderr).unwrap().contains("DISPLAY"));
+    }
+    let agent = run(&["skill"]);
+    let human = Command::new(env!("CARGO_BIN_EXE_agent-snip"))
+        .arg("skill")
+        .env_remove("AGENT")
+        .output()
+        .unwrap();
+    assert_eq!(agent.stdout, human.stdout);
+    assert!(
+        String::from_utf8(agent.stdout)
+            .unwrap()
+            .contains("alexgorbatchev/agent-snip")
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("out.png");
+    let args = ["image", "fit", SOURCE, "-o", p.to_str().unwrap()];
+    for json in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-snip"));
+        cmd.env_remove("AGENT").env("HOME", dir.path()).args(args);
+        if json {
+            cmd.arg("--json");
+        }
+        let o = cmd.output().unwrap();
+        assert!(o.status.success());
+        let s = String::from_utf8(o.stdout).unwrap();
+        assert!(s.contains("~/out.png"));
+        assert_eq!(s.starts_with('{'), json);
+    }
+}

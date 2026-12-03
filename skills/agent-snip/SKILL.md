@@ -1,0 +1,177 @@
+---
+name: agent-snip
+description: Capture visible windows and screens, fit and annotate PNGs, and measure visual differences from the terminal.
+metadata:
+  last_modified: 2026-12-03 10:00
+---
+
+Use `AGENT=1` for JSON results and command-tree help. Start with `agent-snip window list`, then pass the visible window ID to `agent-snip screen capture --window ID`. Capture regions are display points. Image coordinates are source pixels and start at the top left. Use the reported sizes and scale factors when mapping measurements back to the original.
+
+Use `agent-snip image fit` for a smaller copy or viewport tiles, `agent-snip image grid` for coordinates, and `agent-snip image crop` for full-resolution inspection. Grid labels occupy extra space on the bottom and right. Use `agent-snip image probe` to sample a pixel, measure ink spans, or calculate contrast. Spans are half-open. Box measurements use the two most frequent RGB colors. Use opaque screenshots for display contrast.
+
+Use `agent-snip image diff` on equal-sized PNGs. The result contains changed regions, classifications and pixel counts. The third panel shows changed pixels in color and frames the detected regions. Exit 1 means the configured pixel budget was exceeded. Exit 2 indicates an error.
+
+Apply `agent-snip image mark` flags in order. Color persists until changed. A JSON spec is an array of objects such as `[{"tool":"color","value":"blue"},{"tool":"text","value":"20,30,Inspect this"}]`. Pass `--spec -` to read stdin. The default result is beside the input as `<stem>.marked.png`. Pixelation can preserve recognizable shapes.
+
+## Command reference
+
+### `agent-snip window list`
+
+```text
+usage: agent-snip window list [OPTIONS]
+flags:
+  --json bool: Emit machine-readable JSON (default: "false")
+  -h, --help bool: Print help
+```
+
+### `agent-snip screen capture`
+
+```text
+usage: agent-snip screen capture [OPTIONS]
+flags:
+  --app string: Owner name of the visible window
+  --json bool: Emit machine-readable JSON (default: "false")
+  --window uint32: Visible window ID from window list
+  --screen uint: Zero-based display index
+  --region string: Region in display coordinates (x,y,width,height)
+  --small bool: Fit to one pixel per point and a 1568 px edge (default: "false")
+  -o, --output path: Destination PNG
+  -h, --help bool: Print help
+```
+
+### `agent-snip image fit`
+
+```text
+usage: agent-snip image fit [OPTIONS] <INPUT>
+args:
+  - <INPUT>
+flags:
+  --json bool: Emit machine-readable JSON (default: "false")
+  -o, --output path: Destination PNG
+  --max-edge uint32: Maximum fitted edge (width for tall images) (default: "1568")
+  --scale float64: Source pixels per logical point (default: "1")
+  --tile-height uint32: Tile height in fitted pixels
+  --overlap uint32: Shared rows between adjacent tiles (default: "0")
+  -h, --help bool: Print help
+```
+
+### `agent-snip image grid`
+
+```text
+usage: agent-snip image grid [OPTIONS] <INPUT>
+args:
+  - <INPUT>
+flags:
+  --json bool: Emit machine-readable JSON (default: "false")
+  -o, --output path: Destination PNG
+  --step uint32: Grid line spacing in pixels (default: "100")
+  -h, --help bool: Print help
+```
+
+### `agent-snip image crop`
+
+```text
+usage: agent-snip image crop [OPTIONS] --box <AREA> <INPUT>
+args:
+  - <INPUT>
+flags:
+  --json bool: Emit machine-readable JSON (default: "false")
+  -o, --output path: Destination PNG
+  --box string: Source pixel rectangle x,y,width,height
+  --zoom uint32: Integer magnification factor (default: "1")
+  --nearest bool: Keep pixel edges sharp (default) (default: "false")
+  --filter string: Resampling filter when magnifying (values: nearest,triangle,lanczos3)
+  -h, --help bool: Print help
+```
+
+### `agent-snip image probe`
+
+```text
+usage: agent-snip image probe [OPTIONS] [INPUT]
+args:
+  - [INPUT]
+flags:
+  --at string: Pixel position x,y
+  --json bool: Emit machine-readable JSON (default: "false")
+  --box string: Source pixel rectangle x,y,width,height
+  --contrast string: Two #RRGGBB colors
+  -h, --help bool: Print help
+```
+
+### `agent-snip image diff`
+
+```text
+usage: agent-snip image diff [OPTIONS] <BEFORE> <AFTER>
+args:
+  - <BEFORE>
+  - <AFTER>
+flags:
+  --json bool: Emit machine-readable JSON (default: "false")
+  -o, --output path: Destination PNG
+  --stack bool: Stack the comparison panels vertically (default: "false")
+  --crops-dir path: Write paired crops of the ten largest regions
+  --threshold float32: Color difference tolerance from 0 to 1 (default: "0.1")
+  --max-failed-pixels uint32: Exit 1 when more pixels differ
+  -h, --help bool: Print help
+```
+
+### `agent-snip image mark`
+
+```text
+usage: agent-snip image mark [OPTIONS] <INPUT>
+args:
+  - <INPUT>
+flags:
+  --json bool: Emit machine-readable JSON (default: "false")
+  -o, --output path: Destination PNG
+  --box string: Outline a rectangle x,y,width,height
+  --circle string: Outline an ellipse x,y,width,height
+  --arrow string: Draw an arrow x1,y1,x2,y2
+  --step string: Place a numbered step at x,y
+  --text string: Place a label x,y,text
+  --blur string: Pixelate x,y,width,height
+  --color string: Set subsequent mark color
+  --spec string: Read an ordered JSON array from a path or stdin (-)
+  -h, --help bool: Print help
+```
+
+### `agent-snip skill`
+
+```text
+usage: agent-snip skill [OPTIONS] [COMMAND]
+subcommands:
+  - install <dir>: Install the agent skill in a target directory
+flags:
+  --json bool: Emit machine-readable JSON (default: "false")
+  -h, --help bool: Print help
+```
+
+### `agent-snip skill install`
+
+```text
+usage: agent-snip skill install [OPTIONS] <dir>
+args:
+  - <dir>: Parent directory for the installed skill
+flags:
+  --json bool: Emit machine-readable JSON (default: "false")
+  -h, --help bool: Print help (see more with '--help')
+```
+
+### `agent-snip completion`
+
+```text
+usage: agent-snip completion [OPTIONS] <shell>
+args:
+  - <shell>: Shell to generate a completion script for
+valid_args:
+  - bash
+  - elvish
+  - fish
+  - powershell
+  - zsh
+flags:
+  --json bool: Emit machine-readable JSON (default: "false")
+  -h, --help bool: Print help
+```
+
+Use -V or --version bool (default false) to print the version.

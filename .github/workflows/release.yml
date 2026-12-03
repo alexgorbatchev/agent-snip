@@ -1,0 +1,55 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, suffix: linux_amd64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, suffix: linux_arm64 }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, suffix: darwin_amd64 }
+          - { os: macos-15, target: aarch64-apple-darwin, suffix: darwin_arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and exercise archive
+        env:
+          TARGET: ${{ matrix.target }}
+          SUFFIX: ${{ matrix.suffix }}
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        run: |
+          set -eu
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          test "$GITHUB_REF_NAME" = "v$version"
+          cargo test --locked
+          cargo build --locked --target "$TARGET" --release
+          mkdir -p dist
+          cp "target/$TARGET/release/agent-snip" dist/
+          cp LICENSE assets/FONT-LICENSE dist/
+          dist/agent-snip image probe --contrast '#ffffff' '#000000' --json | jq -e '.contrast == 21'
+          tar czf "agent-snip_${version}_${SUFFIX}.tar.gz" -C dist agent-snip LICENSE FONT-LICENSE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.suffix }}
+          path: '*.tar.gz'
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes "Capture windows and screens, inspect pixels and contrast, and compare and annotate PNGs." *.tar.gz

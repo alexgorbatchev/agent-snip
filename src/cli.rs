@@ -165,8 +165,8 @@ pub struct Marks {
     /// Place a numbered step at x,y
     #[arg(long)]
     pub step: Vec<String>,
-    /// Place a label x,y,text
-    #[arg(long)]
+    /// Place a fully visible label x,y,text
+    #[arg(long, allow_hyphen_values = true)]
     pub text: Vec<String>,
     /// Pixelate x,y,width,height
     #[arg(long)]

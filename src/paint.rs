@@ -23,29 +23,63 @@ pub fn color(s: &str) -> Result<[u8; 3]> {
         u8::from_str_radix(&hex[4..], 16)?,
     ])
 }
-pub fn label(img: &mut RgbaImage, x: i32, y: i32, s: &str, ink: [u8; 3], size: f32) {
+fn glyphs(text: &str, size: f32) -> impl Iterator<Item = ab_glyph::OutlinedGlyph> + '_ {
     let font = FontRef::try_from_slice(include_bytes!("../assets/DejaVuSans.ttf")).unwrap();
-    let scaled = font.as_scaled(size);
-    let mut pen = x as f32;
-    for ch in s.chars() {
+    let mut pen = 0.;
+    text.chars().filter_map(move |ch| {
+        let scaled = font.as_scaled(size);
         let id = font.glyph_id(ch);
-        let glyph = id.with_scale_and_position(size, point(pen, y as f32 + scaled.ascent()));
-        if let Some(outline) = font.outline_glyph(glyph) {
-            let bounds = outline.px_bounds();
-            outline.draw(|dx, dy, a| {
-                let px = bounds.min.x as i64 + i64::from(dx);
-                let py = bounds.min.y as i64 + i64::from(dy);
-                if let (Ok(px), Ok(py)) = (u32::try_from(px), u32::try_from(py))
-                    && let Some(pixel) = img.get_pixel_mut_checked(px, py)
-                {
-                    pixel.blend(&Rgba([ink[0], ink[1], ink[2], (a * 255.) as u8]))
-                }
-            });
-        }
+        let glyph = id.with_scale_and_position(size, point(pen, scaled.ascent()));
         pen += scaled.h_advance(id);
-        if pen >= img.width() as f32 {
-            break;
-        }
+        font.outline_glyph(glyph)
+    })
+}
+
+const MARK_TEXT_SIZE: f32 = 20.;
+
+fn check_text_position(img: &RgbaImage, x: i64, y: i64, text: &str) -> Result<()> {
+    // Include the anchor, even for a label consisting entirely of spaces.
+    let (mut left, mut top, mut right, mut bottom) = (0, 0, 1, 1);
+    for glyph in glyphs(text, MARK_TEXT_SIZE) {
+        let b = glyph.px_bounds();
+        left = left.min(b.min.x as i64);
+        top = top.min(b.min.y as i64);
+        right = right.max(b.max.x as i64);
+        bottom = bottom.max(b.max.y as i64);
+    }
+    let max_x = i64::from(img.width()) - right;
+    let max_y = i64::from(img.height()) - bottom;
+    ensure!(
+        max_x >= -left && max_y >= -top,
+        "text at {x},{y} cannot fit anywhere on the {}x{} image; needs at least {}x{} pixels",
+        img.width(),
+        img.height(),
+        right - left,
+        bottom - top
+    );
+    let fit_x = x.clamp(-left, max_x);
+    let fit_y = y.clamp(-top, max_y);
+    ensure!(
+        (x, y) == (fit_x, fit_y),
+        "text at {x},{y} is out of bounds on the {}x{} image; suggested coordinates: {fit_x},{fit_y}",
+        img.width(),
+        img.height()
+    );
+    Ok(())
+}
+
+pub fn label(img: &mut RgbaImage, x: i32, y: i32, s: &str, ink: [u8; 3], size: f32) {
+    for glyph in glyphs(s, size) {
+        let bounds = glyph.px_bounds();
+        glyph.draw(|dx, dy, a| {
+            let px = i64::from(x) + bounds.min.x as i64 + i64::from(dx);
+            let py = i64::from(y) + bounds.min.y as i64 + i64::from(dy);
+            if let (Ok(px), Ok(py)) = (u32::try_from(px), u32::try_from(py))
+                && let Some(pixel) = img.get_pixel_mut_checked(px, py)
+            {
+                pixel.blend(&Rgba([ink[0], ink[1], ink[2], (a * 255.) as u8]))
+            }
+        });
     }
 }
 fn badge(img: &mut RgbaImage, x: u32, y: u32, s: &str) {
@@ -149,17 +183,11 @@ pub fn mark(img: &mut RgbaImage, m: &clap::ArgMatches) -> Result<()> {
             }
             "text" => {
                 let mut fields = v.splitn(3, ',');
-                let x = fields.next().unwrap().parse::<u32>()?;
-                let y = fields.next().context("missing y")?.parse::<u32>()?;
-                ensure!(x < img.width() && y < img.height(), "text outside image");
-                label(
-                    img,
-                    x as i32,
-                    y as i32,
-                    fields.next().context("missing label")?,
-                    ink,
-                    20.,
-                );
+                let x = fields.next().unwrap().parse::<i64>()?;
+                let y = fields.next().context("missing y")?.parse::<i64>()?;
+                let text = fields.next().context("missing label")?;
+                check_text_position(img, x, y, text)?;
+                label(img, x as i32, y as i32, text, ink, MARK_TEXT_SIZE);
             }
             kind => {
                 let mut pix =

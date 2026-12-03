@@ -236,3 +236,48 @@ fn error_paths_and_modes() {
         assert_eq!(s.starts_with('{'), json);
     }
 }
+
+#[test]
+fn clipped_text_fails_and_suggests_a_working_anchor() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("out.png");
+    let out = dest.to_str().unwrap();
+    let spec = dir.path().join("marks.json");
+    for (x, y) in [(430, 30), (20, 237), (500, 300), (-4, -9), (0, 0)] {
+        let label = format!("{x},{y},jÁgy, Apply");
+        std::fs::write(&dest, b"original").unwrap();
+        std::fs::write(
+            &spec,
+            serde_json::json!([{"tool":"step","value":"35,35"},{"tool":"text","value":label}])
+                .to_string(),
+        )
+        .unwrap();
+        for (flag, value) in [
+            ("--text", label.as_str()),
+            ("--spec", spec.to_str().unwrap()),
+        ] {
+            let failed = run(&["image", "mark", SOURCE, flag, value, "-o", out]);
+            assert_eq!(failed.status.code(), Some(2), "{label}");
+            assert_eq!(std::fs::read(&dest).unwrap(), b"original");
+            let msg = String::from_utf8(failed.stderr).unwrap();
+            let pos = msg.trim().split_once("suggested coordinates: ").unwrap().1;
+            let fixed = format!("{pos},jÁgy, Apply");
+            assert!(
+                run(&["image", "mark", SOURCE, "--text", &fixed, "-o", out])
+                    .status
+                    .success()
+            );
+            std::fs::write(&dest, b"original").unwrap();
+        }
+    }
+    std::fs::remove_file(&dest).unwrap();
+    let long = format!("0,0,{}", "A".repeat(100));
+    let failed = run(&["image", "mark", SOURCE, "--text", &long, "-o", out]);
+    assert_eq!(failed.status.code(), Some(2));
+    assert!(
+        String::from_utf8(failed.stderr)
+            .unwrap()
+            .contains("cannot fit anywhere")
+    );
+    assert!(!dest.exists());
+}

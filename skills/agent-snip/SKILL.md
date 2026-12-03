@@ -5,7 +5,7 @@ author: alexgorbatchev
 metadata:
   created_on: 2026-12-03 10:00
   status: current
-  last_modified: 2026-12-03 12:20
+  last_modified: 2026-12-03 12:24
 ---
 
 Use `AGENT=1` for JSON results and command-tree help. Start with `agent-snip window list`, then pass the visible window ID to `agent-snip screen capture --window ID`. Capture regions are display points. Image coordinates are source pixels and start at the top left. Use the reported sizes and scale factors when mapping measurements back to the original.
@@ -30,7 +30,7 @@ Supply an array of objects. Each object has exactly two required string fields, 
 | `blur` | `x,y,width,height` | Pixelate the rectangle in blocks up to 12×12 pixels. Shapes may remain recognizable. |
 | `color` | `red`, `green`, `blue`, `yellow`, `black`, `white`, or `#RRGGBB` | Set the drawing color for subsequent marks. Starts red. |
 
-Use nonnegative integer coordinates in source pixels, measured from the top left. Points must be inside the image. Rectangles need positive width and height and must fit entirely inside it. Marks draw at the supplied positions and can overlap.
+Use nonnegative integer coordinates in source pixels, measured from the top left. Points must be inside the image. Rectangles need positive width and height and must fit entirely inside it. If a text label would be clipped, the command exits 2 without writing the output and suggests the nearest fitting x,y. If no position fits, it reports the minimum image dimensions instead. Marks draw at the supplied positions and can overlap.
 
 ```json
 [{"tool":"color","value":"blue"},{"tool":"arrow","value":"10,30,48,30"},{"tool":"text","value":"60,20,Save, then exit"}]
@@ -151,7 +151,7 @@ flags:
   --circle string: Outline an ellipse x,y,width,height
   --arrow string: Draw an arrow x1,y1,x2,y2
   --step string: Place a numbered step at x,y
-  --text string: Place a label x,y,text
+  --text string: Place a fully visible label x,y,text
   --blur string: Pixelate x,y,width,height
   --color string: Set subsequent mark color
   --spec string: Read an ordered JSON array from a path or stdin (-)

@@ -35,3 +35,9 @@ wait_window || { cat /tmp/server.log /tmp/app.log; exit 1; }
 "$bin" screen capture --region 1,1,24,16 | jq -e '.width == 24 and .height == 16'
 "$bin" screen capture --window "$id" | jq -e '.width > 20'
 "$bin" screen capture --app "$app" --small | jq -e '.scale > 0'
+if [ "$1" = wayland ]; then
+  swaymsg output '*' scale 1.5 | jq -e '.[0].success'
+  "$bin" screen capture --region 1,1,24,16 | jq -e '.width == 36 and .height == 24 and .scale == 1.5'
+  swaymsg output '*' transform 90 | jq -e '.[0].success'
+  "$bin" screen capture --screen 0 | jq -e '.width == 720 and .height == 1280 and .scale == 1.5'
+fi

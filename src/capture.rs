@@ -2,6 +2,8 @@ use super::*;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+mod outputs;
+#[cfg(target_os = "linux")]
 pub use linux::{shot, windows};
 #[cfg(target_os = "macos")]
 mod macos;

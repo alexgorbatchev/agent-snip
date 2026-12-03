@@ -174,7 +174,7 @@ fn wayland_shot(args: &Capture) -> Result<(RgbaImage, f64)> {
         .context("connect to a wlroots compositor with screencopy support")?;
     let mut index = args.screen.unwrap_or(0);
     let mut region = args.region.as_deref().map(numbers::<4>).transpose()?;
-    let outputs = super::linux::output_info()?;
+    let outputs = super::outputs::list()?;
     if args.app.is_some() || args.window.is_some() {
         let w = sway_windows()?
             .into_iter()
@@ -191,7 +191,7 @@ fn wayland_shot(args: &Capture) -> Result<(RgbaImage, f64)> {
             .context("window outside output")?;
         index = outputs
             .iter()
-            .position(|o2| o2.0 == o.name)
+            .position(|o2| o2.name == o.name)
             .context("window output unavailable")?;
         region = Some([
             (x - o.rect.x).try_into()?,
@@ -200,10 +200,12 @@ fn wayland_shot(args: &Capture) -> Result<(RgbaImage, f64)> {
             height.try_into()?,
         ])
     }
-    let scale = outputs.get(index).context("unknown Wayland output")?.1;
+    let output = outputs.get(index).context("unknown Wayland output")?;
     let shot = backend.capture_output(index)?;
     let img = RgbaImage::from_raw(shot.width(), shot.height(), shot.data().to_vec())
         .context("invalid Wayland image")?;
+    let img = output.orient(img);
+    let scale = output.scale(&img);
     Ok((
         if let Some(r) = region {
             crop(img, r.map(|v| (f64::from(v) * scale).round() as u32))?
@@ -212,57 +214,4 @@ fn wayland_shot(args: &Capture) -> Result<(RgbaImage, f64)> {
         },
         scale,
     ))
-}
-fn output_info() -> Result<Vec<(String, f64)>> {
-    use miniscreenshot_wayland::wayland_client::{
-        self as wl, Dispatch, QueueHandle,
-        protocol::{wl_output, wl_registry},
-    };
-    #[derive(Default)]
-    struct Outputs(Vec<(String, f64)>);
-    impl Dispatch<wl_registry::WlRegistry, ()> for Outputs {
-        fn event(
-            st: &mut Self,
-            p: &wl_registry::WlRegistry,
-            e: wl_registry::Event,
-            _: &(),
-            _: &wl::Connection,
-            q: &QueueHandle<Self>,
-        ) {
-            if let wl_registry::Event::Global {
-                name,
-                interface,
-                version,
-            } = e
-                && interface == "wl_output"
-            {
-                let i = st.0.len();
-                st.0.push((String::new(), 1.));
-                p.bind::<wl_output::WlOutput, _, _>(name, version.min(4), q, i);
-            }
-        }
-    }
-    impl Dispatch<wl_output::WlOutput, usize> for Outputs {
-        fn event(
-            st: &mut Self,
-            _: &wl_output::WlOutput,
-            e: wl_output::Event,
-            i: &usize,
-            _: &wl::Connection,
-            _: &QueueHandle<Self>,
-        ) {
-            match e {
-                wl_output::Event::Scale { factor } => st.0[*i].1 = f64::from(factor),
-                wl_output::Event::Name { name } => st.0[*i].0 = name,
-                _ => {}
-            }
-        }
-    }
-    let conn = wl::Connection::connect_to_env()?;
-    let mut queue = conn.new_event_queue();
-    let mut outputs = Outputs::default();
-    let _registry = conn.display().get_registry(&queue.handle(), ());
-    queue.roundtrip(&mut outputs)?;
-    queue.roundtrip(&mut outputs)?;
-    Ok(outputs.0)
 }

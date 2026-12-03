@@ -43,6 +43,7 @@ dependencies = [
  "swayipc",
  "tempfile",
  "tiny-skia",
+ "wayland-protocols",
  "x11rb",
 ]
 

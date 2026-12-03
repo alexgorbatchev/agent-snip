@@ -24,6 +24,7 @@ tempfile = "3"
 miniscreenshot-wayland = "0.3.1"
 x11rb = { version = "0.13", features = ["randr"] }
 swayipc = "4"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 screencapturekit = { version = "12.0.1", features = ["macos_14_0"] }

@@ -7,6 +7,47 @@
 - **Compare** two PNGs with a labeled comparison, changed-region classifications, and paired detail crops.
 - **Annotate** a screenshot with shapes, arrows, numbered steps, text, and pixelation. Downsample or tile a long capture for a vision model.
 
+# Screenshots
+
+Run these commands from the repository root using the included sample PNGs.
+
+## Annotate a screenshot
+
+```sh
+agent-snip image mark tests/fixtures/before.png \
+  --box 18,100,403,40 --blur 29,111,105,16 \
+  --color blue --text '24,48,Inspect this path' \
+  --circle 258,152,169,66 --step 172,185 --arrow 196,185,243,185 \
+  -o docs/screenshots/mark.png
+```
+
+![A pixelated output path and a numbered arrow pointing to the circled Apply button](docs/screenshots/mark.png)
+
+## Find pixel coordinates
+
+```sh
+agent-snip image grid tests/fixtures/before.png --step 50 -o docs/screenshots/grid.png
+```
+
+![A labeled 50-pixel grid over the capture settings](docs/screenshots/grid.png)
+
+## Inspect a crop
+
+```sh
+agent-snip image crop tests/fixtures/before.png --box 264,157,162,58 --zoom 3 -o docs/screenshots/crop.png
+```
+
+![The Apply button enlarged three times with sharp pixel edges](docs/screenshots/crop.png)
+
+## Compare two screenshots
+
+```sh
+agent-snip image diff tests/fixtures/before.png tests/fixtures/after.png \
+  -o docs/screenshots/diff.png
+```
+
+![Before, after, and diff panels with changed regions outlined](docs/screenshots/diff.png)
+
 # How It Works
 
 - Run `agent-snip window list` to find a window, then capture it by ID. Pass an existing PNG directly to an image command when the desktop is unavailable.

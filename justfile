@@ -46,3 +46,7 @@ test-bare: static
 
 test-macos: build
     sh tests/live/macos.sh
+
+# Remove reinstallable dependencies and generated outputs
+clean:
+    git --literal-pathspecs clean -fdX -- target/

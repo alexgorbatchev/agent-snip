@@ -1,5 +1,6 @@
 use super::*;
 use blazediff_shared::Image;
+use blazediff_shared::yiq::{MAX_YIQ_DELTA, color_delta};
 
 pub struct DiffLayout {
     pub stack: bool,
@@ -46,16 +47,30 @@ pub fn diff(
         },
     )?;
     let mut viz = b.clone();
-    for (pixel, signal) in viz.pixels_mut().zip(mask.data.as_chunks::<4>().0) {
-        if signal[0] == signal[1] && signal[1] == signal[2] {
-            let gray = if layout.pixels_only {
-                128
-            } else {
+    for (index, (pixel, signal)) in viz
+        .pixels_mut()
+        .zip(mask.data.as_chunks::<4>().0)
+        .enumerate()
+    {
+        let changed = signal[0] != signal[1] || signal[1] != signal[2];
+        let gray = match (layout.pixels_only, changed) {
+            (true, false) => 0,
+            (true, true) => {
+                let delta = color_delta(
+                    u32::from_le_bytes(a.as_raw().as_chunks::<4>().0[index]),
+                    u32::from_le_bytes(pixel.0),
+                    index,
+                );
+                let intensity = (delta.abs() / MAX_YIQ_DELTA).sqrt() * 255.0;
+                (intensity.round() as u8).max(1)
+            }
+            (false, false) => {
                 let mean = (u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2])) / 3;
                 mean as u8 / 2 + 120
-            };
-            *pixel = image::Rgba([gray, gray, gray, 255]);
-        }
+            }
+            (false, true) => continue,
+        };
+        *pixel = image::Rgba([gray, gray, gray, 255]);
     }
     let outlines = if layout.pixels_only {
         &[]

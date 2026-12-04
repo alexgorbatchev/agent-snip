@@ -188,7 +188,13 @@ fn diff_excludes_antialiased_edges_from_regions() {
     let out = d.path().join("diff.png");
     for (path, edge, added) in [(&before, 64, false), (&after, 192, true)] {
         RgbaImage::from_fn(160, 64, |x, y| {
-            let gray = if x < 20 || (added && (90..120).contains(&x) && (20..44).contains(&y)) {
+            let gray = if (90..120).contains(&x) && (20..44).contains(&y) {
+                match (added, x < 105) {
+                    (false, true) => 255,
+                    (true, false) => 128,
+                    _ => 0,
+                }
+            } else if x < 20 {
                 255
             } else if x == 20 {
                 edge
@@ -227,9 +233,9 @@ fn diff_excludes_antialiased_edges_from_regions() {
     let diff_panel = image::imageops::crop(&mut rendered, 320, 28, 160, 64).to_image();
     for (x, y, pixel) in diff_panel.enumerate_pixels() {
         let expected = if (90..120).contains(&x) && (20..44).contains(&y) {
-            255
+            if x < 105 { 246 } else { 124 }
         } else {
-            128
+            0
         };
         assert_eq!(*pixel, Rgba([expected, expected, expected, 255]));
     }

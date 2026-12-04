@@ -297,6 +297,21 @@ fn diff_matches_moved_content_and_preserves_edits() {
     assert_eq!(moved_only["moves"].as_array().unwrap().len(), 1);
     assert_eq!(moved_only["analysis"]["diffCount"], 0);
 
+    json(&[
+        "image",
+        "diff",
+        before_path,
+        after_path,
+        "--match-moves",
+        "-o",
+        out_path,
+    ]);
+    let output = image::open(&out).unwrap().into_rgba8();
+    let cyan = Rgba([52, 196, 235, 255]);
+    assert_eq!(output[(224 + 56, 28 + 30)], cyan);
+    assert_eq!(output[(224 + 56, 28 + 31)], cyan);
+    assert_ne!(output[(224 + 56, 28 + 32)], cyan);
+
     for y in 12..26 {
         for x in 12..28 {
             b[(x + 65, y + 18)] = white;

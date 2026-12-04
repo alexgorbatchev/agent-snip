@@ -122,13 +122,17 @@ pub fn diff(
         );
     for (b, color) in outlines.filter(|_| !layout.pixels_only) {
         let color = image::Rgba(color);
-        for x in b.x..b.x + b.width {
-            viz.put_pixel(x, b.y, color);
-            viz.put_pixel(x, b.y + b.height - 1, color);
+        for inset in 0..2.min(b.height) {
+            for x in b.x..b.x + b.width {
+                viz.put_pixel(x, b.y + inset, color);
+                viz.put_pixel(x, b.y + b.height - 1 - inset, color);
+            }
         }
-        for y in b.y..b.y + b.height {
-            viz.put_pixel(b.x, y, color);
-            viz.put_pixel(b.x + b.width - 1, y, color);
+        for inset in 0..2.min(b.width) {
+            for y in b.y..b.y + b.height {
+                viz.put_pixel(b.x + inset, y, color);
+                viz.put_pixel(b.x + b.width - 1 - inset, y, color);
+            }
         }
     }
     let panel = w.max(64);

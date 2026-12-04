@@ -5,14 +5,14 @@ author: alexgorbatchev
 metadata:
   created_on: 2026-12-03 10:00
   status: current
-  last_modified: 2026-12-04 08:19
+  last_modified: 2026-12-04 08:44
 ---
 
 Use `AGENT=1` for JSON results and command-tree help. Start with `agent-snip window list`, then pass the visible window ID to `agent-snip screen capture --window ID`. Capture regions are display points. Image coordinates are source pixels and start at the top left. Use the reported sizes and scale factors when mapping measurements back to the original.
 
 Use `agent-snip image fit` for a smaller copy or viewport tiles, `agent-snip image grid` for coordinates, and `agent-snip image crop` for full-resolution inspection. Grid labels occupy extra space on the bottom and right. Use `agent-snip image probe` to sample a pixel, measure ink spans, or calculate contrast. Spans are half-open. Box measurements use the two most frequent RGB colors. Use opaque screenshots for display contrast.
 
-Use `agent-snip image diff` on equal-sized PNGs. The result contains changed regions, classifications and pixel counts. The third panel shows changed pixels in color and frames the detected regions. Pixels detected as antialiasing are excluded from the highlights, regions and pixel count. Exit 1 means the configured pixel budget was exceeded. Exit 2 indicates an error.
+Use `agent-snip image diff` on equal-sized PNGs. The result contains changed regions, classifications and pixel counts. The third panel shows changed pixels in color and frames the detected regions. Use `--pixels-only` for a flat gray background without region outlines in the Diff panel. Pixels detected as antialiasing are excluded from the highlights, regions and pixel count. Exit 1 means the configured pixel budget was exceeded. Exit 2 indicates an error.
 
 ## Annotation JSON spec
 
@@ -132,6 +132,7 @@ flags:
   --json bool: Emit machine-readable JSON (default: "false")
   -o, --output path: Destination PNG
   --stack bool: Stack the comparison panels vertically (default: "false")
+  --pixels-only bool: Show only changed pixels in the Diff panel (default: "false")
   --crops-dir path: Write paired crops of the ten largest regions
   --threshold float32: Color difference tolerance from 0 to 1 (default: "0.1")
   --max-failed-pixels uint32: Exit 1 when more pixels differ

@@ -1,10 +1,16 @@
 use super::*;
 use blazediff_shared::Image;
+
+pub struct DiffLayout {
+    pub stack: bool,
+    pub pixels_only: bool,
+}
+
 pub fn diff(
     before: &Path,
     after: &Path,
     out: &Path,
-    stack: bool,
+    layout: DiffLayout,
     dir: Option<&Path>,
     threshold: f32,
     limit: Option<u32>,
@@ -42,12 +48,21 @@ pub fn diff(
     let mut viz = b.clone();
     for (pixel, signal) in viz.pixels_mut().zip(mask.data.as_chunks::<4>().0) {
         if signal[0] == signal[1] && signal[1] == signal[2] {
-            let gray =
-                ((u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2])) / 3) as u8;
-            *pixel = image::Rgba([gray / 2 + 120, gray / 2 + 120, gray / 2 + 120, 255]);
+            let gray = if layout.pixels_only {
+                128
+            } else {
+                let mean = (u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2])) / 3;
+                mean as u8 / 2 + 120
+            };
+            *pixel = image::Rgba([gray, gray, gray, 255]);
         }
     }
-    for r in &analysis.regions {
+    let outlines = if layout.pixels_only {
+        &[]
+    } else {
+        analysis.regions.as_slice()
+    };
+    for r in outlines {
         let b = r.bbox;
         let color = image::Rgba([187, 48, 73, 255]);
         for x in b.x..b.x + b.width {
@@ -60,7 +75,7 @@ pub fn diff(
         }
     }
     let panel = w.max(64);
-    let (cw, ch) = if stack {
+    let (cw, ch) = if layout.stack {
         (panel, (h + 28) * 3)
     } else {
         (panel * 3, h + 28)
@@ -71,7 +86,7 @@ pub fn diff(
         .into_iter()
         .enumerate()
     {
-        let (x, y) = if stack {
+        let (x, y) = if layout.stack {
             (0, n as u32 * (h + 28))
         } else {
             (n as u32 * panel, 0)

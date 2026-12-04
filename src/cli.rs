@@ -120,6 +120,9 @@ pub enum Image {
         /// Stack the comparison panels vertically
         #[arg(long)]
         stack: bool,
+        /// Show only changed pixels in the Diff panel
+        #[arg(long)]
+        pixels_only: bool,
         /// Write paired crops of the ten largest regions
         #[arg(long)]
         crops_dir: Option<PathBuf>,

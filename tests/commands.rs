@@ -212,6 +212,27 @@ fn diff_excludes_antialiased_edges_from_regions() {
     let regions = v["analysis"]["regions"].as_array().unwrap();
     assert_eq!(regions.len(), 1);
     assert_eq!(regions[0]["pixelCount"], 720);
+
+    let pixels_only = json(&[
+        "image",
+        "diff",
+        before.to_str().unwrap(),
+        after.to_str().unwrap(),
+        "--pixels-only",
+        "-o",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(pixels_only["analysis"], v["analysis"]);
+    let mut rendered = image::open(out).unwrap().into_rgba8();
+    let diff_panel = image::imageops::crop(&mut rendered, 320, 28, 160, 64).to_image();
+    for (x, y, pixel) in diff_panel.enumerate_pixels() {
+        let expected = if (90..120).contains(&x) && (20..44).contains(&y) {
+            255
+        } else {
+            128
+        };
+        assert_eq!(*pixel, Rgba([expected, expected, expected, 255]));
+    }
 }
 #[test]
 fn error_paths_and_modes() {

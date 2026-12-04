@@ -24,10 +24,12 @@ pub fn diff(
     };
     let (left, right) = (convert(&a), convert(&b));
     let mut mask = Image::new(w, h);
-    let opt = blazediff_interpret::mask_options(&blazediff::DiffOptions {
+    let mut opt = blazediff_interpret::mask_options(&blazediff::DiffOptions {
         threshold: threshold.into(),
         ..Default::default()
     });
+    // The interpreter treats non-grayscale mask pixels as changed.
+    opt.render.aa_color = [0; 3];
     let result = blazediff::diff(&left, &right, Some(&mut mask), &opt)?;
     let analysis = blazediff_interpret::interpret(
         &left,

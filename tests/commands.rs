@@ -181,6 +181,39 @@ fn differences_and_measurements() {
     assert!(json(&["image", "probe", SOURCE, "--box", "0,0,1,1"])["vertical_span"].is_null());
 }
 #[test]
+fn diff_excludes_antialiased_edges_from_regions() {
+    let d = tempfile::tempdir().unwrap();
+    let before = d.path().join("before.png");
+    let after = d.path().join("after.png");
+    let out = d.path().join("diff.png");
+    for (path, edge, added) in [(&before, 64, false), (&after, 192, true)] {
+        RgbaImage::from_fn(160, 64, |x, y| {
+            let gray = if x < 20 || (added && (90..120).contains(&x) && (20..44).contains(&y)) {
+                255
+            } else if x == 20 {
+                edge
+            } else {
+                0
+            };
+            Rgba([gray, gray, gray, 255])
+        })
+        .save(path)
+        .unwrap();
+    }
+    let v = json(&[
+        "image",
+        "diff",
+        before.to_str().unwrap(),
+        after.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(v["analysis"]["diffCount"], 720);
+    let regions = v["analysis"]["regions"].as_array().unwrap();
+    assert_eq!(regions.len(), 1);
+    assert_eq!(regions[0]["pixelCount"], 720);
+}
+#[test]
 fn error_paths_and_modes() {
     for args in [
         vec!["image", "crop", SOURCE, "--box", "439,0,2,3"],

@@ -4,8 +4,20 @@ use screencapturekit::{
     screenshot_manager::{CGImageExt, SCScreenshotManager},
     shareable_content::SCShareableContentInfo,
 };
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+}
+
 fn content() -> Result<SCShareableContent> {
-    SCShareableContent::get().context("allow your terminal in System Settings > Privacy & Security > Screen Recording, then restart it")
+    // SAFETY: Core Graphics exposes a read-only permission query with no arguments.
+    let allowed = unsafe { CGPreflightScreenCaptureAccess() };
+    ensure!(
+        allowed,
+        "Screen Recording permission is required. On an interactive Mac, grant access in System Settings > Privacy & Security > Screen & System Audio Recording, then restart the calling app."
+    );
+    SCShareableContent::get().context("could not list shareable windows and displays")
 }
 fn info(w: &SCWindow) -> WindowInfo {
     let r = w.frame();
@@ -59,7 +71,7 @@ pub fn shot(args: &Capture) -> Result<(RgbaImage, f64)> {
     let (w, h) = info.pixel_size();
     let config = SCStreamConfiguration::new().with_width(w).with_height(h);
     let cg = SCScreenshotManager::capture_image(&filter, &config)
-        .context("allow Screen Recording and restart the terminal")?;
+        .context("could not capture screenshot")?;
     let img = RgbaImage::from_raw(
         cg.width().try_into()?,
         cg.height().try_into()?,
@@ -77,4 +89,23 @@ pub fn shot(args: &Capture) -> Result<(RgbaImage, f64)> {
         },
         scale,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_listing_reports_missing_screen_recording_permission() {
+        // SAFETY: The permission query takes no arguments and does not prompt.
+        if unsafe { CGPreflightScreenCaptureAccess() } {
+            return;
+        }
+        let error = windows().err().expect("window listing should fail");
+        assert!(
+            error
+                .to_string()
+                .starts_with("Screen Recording permission is required.")
+        );
+    }
 }

@@ -233,7 +233,7 @@ fn diff_excludes_antialiased_edges_from_regions() {
     let diff_panel = image::imageops::crop(&mut rendered, 320, 28, 160, 64).to_image();
     for (x, y, pixel) in diff_panel.enumerate_pixels() {
         let expected = if (90..120).contains(&x) && (20..44).contains(&y) {
-            if x < 105 { 246 } else { 124 }
+            if x < 105 { 252 } else { 203 }
         } else {
             0
         };

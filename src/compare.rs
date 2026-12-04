@@ -61,8 +61,8 @@ pub fn diff(
                     u32::from_le_bytes(pixel.0),
                     index,
                 );
-                let intensity = (delta.abs() / MAX_YIQ_DELTA).sqrt() * 255.0;
-                (intensity.round() as u8).max(1)
+                let magnitude = (delta.abs() / MAX_YIQ_DELTA).sqrt().min(1.0);
+                155 + (magnitude * 100.0).round() as u8
             }
             (false, false) => {
                 let mean = (u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2])) / 3;

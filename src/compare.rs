@@ -5,6 +5,7 @@ use blazediff_shared::yiq::{MAX_YIQ_DELTA, color_delta};
 pub struct DiffLayout {
     pub stack: bool,
     pub pixels_only: bool,
+    pub match_moves: bool,
 }
 
 pub fn diff(
@@ -38,7 +39,7 @@ pub fn diff(
     // The interpreter treats non-grayscale mask pixels as changed.
     opt.render.aa_color = [0; 3];
     let result = blazediff::diff(&left, &right, Some(&mut mask), &opt)?;
-    let analysis = blazediff_interpret::interpret(
+    let mut analysis = blazediff_interpret::interpret(
         &left,
         &right,
         blazediff_interpret::ChangeSource::Diff {
@@ -46,13 +47,51 @@ pub fn diff(
             output: &mask,
         },
     )?;
+    let raw_count = analysis.diff_count;
+    let movements = if layout.match_moves && raw_count > 0 {
+        moves::remove_matches(
+            &a,
+            &b,
+            mask.data.as_chunks_mut::<4>().0,
+            &analysis.regions,
+            threshold,
+        )
+    } else {
+        Vec::new()
+    };
+    if !movements.is_empty() {
+        let count = mask
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&signal| moves::is_changed(signal))
+            .count() as u32;
+        let residual = blazediff::DiffResult::Compared {
+            count,
+            percentage: 100.0 * f64::from(count) / (f64::from(w) * f64::from(h)),
+            identical: count == 0,
+            window: None,
+        };
+        analysis = blazediff_interpret::interpret(
+            &left,
+            &right,
+            blazediff_interpret::ChangeSource::Diff {
+                result: &residual,
+                output: &mask,
+            },
+        )?;
+        if count == 0 {
+            analysis.summary = "All detected pixel changes are explained by movement".into();
+        }
+    }
     let mut viz = b.clone();
     for (index, (pixel, signal)) in viz
         .pixels_mut()
         .zip(mask.data.as_chunks::<4>().0)
         .enumerate()
     {
-        let changed = signal[0] != signal[1] || signal[1] != signal[2];
+        let changed = moves::is_changed(*signal);
         let gray = match (layout.pixels_only, changed) {
             (true, false) => 0,
             (true, true) => {
@@ -72,14 +111,17 @@ pub fn diff(
         };
         *pixel = image::Rgba([gray, gray, gray, 255]);
     }
-    let outlines = if layout.pixels_only {
-        &[]
-    } else {
-        analysis.regions.as_slice()
-    };
-    for r in outlines {
-        let b = r.bbox;
-        let color = image::Rgba([187, 48, 73, 255]);
+    let outlines = analysis
+        .regions
+        .iter()
+        .map(|r| (r.bbox, [187, 48, 73, 255]))
+        .chain(
+            movements
+                .iter()
+                .map(|movement| (movement.to, [52, 196, 235, 255])),
+        );
+    for (b, color) in outlines.filter(|_| !layout.pixels_only) {
+        let color = image::Rgba(color);
         for x in b.x..b.x + b.width {
             viz.put_pixel(x, b.y, color);
             viz.put_pixel(x, b.y + b.height - 1, color);
@@ -118,6 +160,10 @@ pub fn diff(
     }
     let mut v = save(&composite, out)?;
     v["analysis"] = serde_json::to_value(&analysis)?;
+    if layout.match_moves {
+        v["moves"] = serde_json::to_value(&movements)?;
+        v["rawDiffCount"] = raw_count.into();
+    }
     if let Some(dir) = dir {
         std::fs::create_dir_all(dir)?;
         let mut pairs = vec![];
@@ -139,5 +185,5 @@ pub fn diff(
         }
         v["crops"] = json!(pairs)
     }
-    Ok((v, limit.is_some_and(|n| analysis.diff_count > n)))
+    Ok((v, limit.is_some_and(|n| raw_count > n)))
 }

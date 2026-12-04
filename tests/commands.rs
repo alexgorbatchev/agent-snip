@@ -241,6 +241,77 @@ fn diff_excludes_antialiased_edges_from_regions() {
     }
 }
 #[test]
+fn diff_matches_moved_content_and_preserves_edits() {
+    let d = tempfile::tempdir().unwrap();
+    let before = d.path().join("before.png");
+    let after = d.path().join("after.png");
+    let out = d.path().join("diff.png");
+    let before_path = before.to_str().unwrap();
+    let after_path = after.to_str().unwrap();
+    let out_path = out.to_str().unwrap();
+    let black = Rgba([0, 0, 0, 255]);
+    let white = Rgba([255, 255, 255, 255]);
+    let red = Rgba([255, 0, 0, 255]);
+    let mut a = RgbaImage::from_pixel(112, 80, black);
+    let mut b = a.clone();
+    for y in 12..26 {
+        for x in 12..28 {
+            a[(x, y)] = white;
+            b[(x + 36, y + 18)] = white;
+        }
+    }
+    b[(14, 14)] = red;
+    b[(49, 31)] = red;
+    a.save(&before).unwrap();
+    b.save(&after).unwrap();
+
+    let args = [
+        "image",
+        "diff",
+        before_path,
+        after_path,
+        "--match-moves",
+        "--pixels-only",
+        "-o",
+        out_path,
+    ];
+    let result = json(&args);
+    assert_eq!(result["moves"].as_array().unwrap().len(), 1);
+    assert_eq!(result["moves"][0]["dx"], 36);
+    assert_eq!(result["moves"][0]["dy"], 18);
+    assert_eq!(result["rawDiffCount"], 448);
+    assert_eq!(result["analysis"]["diffCount"], 3);
+    let output = image::open(&out).unwrap().into_rgba8();
+    assert_eq!(output[(224 + 12, 28 + 12)], black);
+    assert_eq!(output[(224 + 48, 28 + 30)], black);
+    assert!(output[(224 + 14, 28 + 14)][0] >= 155);
+    assert!(output[(224 + 49, 28 + 31)][0] >= 155);
+
+    let budget = run(&[args.as_slice(), &["--max-failed-pixels", "3"]].concat());
+    assert_eq!(budget.status.code(), Some(1));
+
+    b[(14, 14)] = black;
+    b[(49, 31)] = white;
+    b.save(&after).unwrap();
+    let moved_only = json(&args);
+    assert_eq!(moved_only["moves"].as_array().unwrap().len(), 1);
+    assert_eq!(moved_only["analysis"]["diffCount"], 0);
+
+    for y in 12..26 {
+        for x in 12..28 {
+            b[(x + 65, y + 18)] = white;
+        }
+    }
+    b.save(&after).unwrap();
+    let ambiguous = json(&args);
+    assert!(ambiguous["moves"].as_array().unwrap().is_empty());
+    assert_eq!(
+        ambiguous["analysis"]["diffCount"],
+        ambiguous["rawDiffCount"]
+    );
+}
+
+#[test]
 fn error_paths_and_modes() {
     for args in [
         vec!["image", "crop", SOURCE, "--box", "439,0,2,3"],

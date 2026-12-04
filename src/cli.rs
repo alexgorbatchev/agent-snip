@@ -123,6 +123,9 @@ pub enum Image {
         /// Show only changed pixels in the Diff panel
         #[arg(long)]
         pixels_only: bool,
+        /// Match nearby moved regions and show remaining pixel changes
+        #[arg(long)]
+        match_moves: bool,
         /// Write paired crops of the ten largest regions
         #[arg(long)]
         crops_dir: Option<PathBuf>,

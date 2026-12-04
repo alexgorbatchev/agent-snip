@@ -2,6 +2,7 @@ mod capture;
 mod cli;
 mod compare;
 mod measure;
+mod moves;
 mod paint;
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches};
@@ -205,6 +206,7 @@ fn transform(op: Image, m: &clap::ArgMatches) -> Result<(Value, bool)> {
             output,
             stack,
             pixels_only,
+            match_moves,
             crops_dir,
             threshold,
             max_failed_pixels,
@@ -213,7 +215,11 @@ fn transform(op: Image, m: &clap::ArgMatches) -> Result<(Value, bool)> {
                 &before,
                 &after,
                 &output.unwrap_or_else(|| sibling(&before, "diff")),
-                compare::DiffLayout { stack, pixels_only },
+                compare::DiffLayout {
+                    stack,
+                    pixels_only,
+                    match_moves,
+                },
                 crops_dir.as_deref(),
                 threshold,
                 max_failed_pixels,
@@ -275,6 +281,9 @@ fn run() -> Result<bool> {
         writeln!(out, "{} × {} px  {}", v["width"], v["height"], path)?;
         if let Some(summary) = v["analysis"]["summary"].as_str() {
             writeln!(out, "{summary}")?;
+        }
+        if let Some(moves) = v["moves"].as_array().filter(|moves| !moves.is_empty()) {
+            writeln!(out, "Moved regions: {}", moves.len())?;
         }
     } else {
         writeln!(out, "{}", serde_json::to_string_pretty(&v)?)?

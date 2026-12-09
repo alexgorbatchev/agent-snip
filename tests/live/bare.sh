@@ -2,6 +2,7 @@
 set -eu
 b=/usr/local/bin/agent-snip
 im=/fixtures/before.png
+$b image info "$im"
 $b image fit "$im" --max-edge 128 -o /tmp/fit.png
 $b image grid "$im" -o /tmp/grid.png
 $b image crop "$im" --box 0,0,10,10 --zoom 3 -o /tmp/crop.png

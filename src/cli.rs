@@ -162,6 +162,15 @@ pub enum Image {
         #[command(flatten)]
         marks: Marks,
     },
+    /// Report PNG dimensions, file size, color type, and logical size
+    Info {
+        /// One or more PNG files
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Source pixels per logical point
+        #[arg(long, visible_alias = "dpi-scale", default_value = "1")]
+        scale: f64,
+    },
 }
 #[derive(Args)]
 pub struct Marks {

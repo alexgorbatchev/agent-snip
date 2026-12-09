@@ -809,3 +809,91 @@ fn probe_spec_batch_and_alignment_deltas() {
         assert_eq!(failed.status.code(), Some(2), "{bad_spec}");
     }
 }
+
+#[test]
+fn image_info_reports_metadata_and_validates_inputs() {
+    let d = tempfile::tempdir().unwrap();
+    let rgb_path = d.path().join("rgb.png");
+    image::RgbImage::from_pixel(30, 15, image::Rgb([10, 20, 30]))
+        .save(&rgb_path)
+        .unwrap();
+    let expected_source_bytes = std::fs::metadata(SOURCE).unwrap().len();
+    let expected_rgb_bytes = std::fs::metadata(&rgb_path).unwrap().len();
+
+    // Single file JSON with default scale 1.
+    let single = json(&["image", "info", SOURCE]);
+    assert_eq!(single["path"], SOURCE);
+    assert_eq!(single["width"], 440);
+    assert_eq!(single["height"], 240);
+    assert_eq!(single["bytes"], expected_source_bytes);
+    assert!(single["color_type"].as_str().unwrap().starts_with("Rgb"));
+    assert_eq!(single["scale"], 1.0);
+    assert_eq!(single["logical_width"], 440.0);
+    assert_eq!(single["logical_height"], 240.0);
+
+    // Multi-file JSON with --scale 2.
+    let multi = json(&[
+        "image",
+        "info",
+        SOURCE,
+        rgb_path.to_str().unwrap(),
+        "--scale",
+        "2",
+    ]);
+    let arr = multi.as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["width"], 440);
+    assert_eq!(arr[0]["logical_width"], 220.0);
+    assert_eq!(arr[0]["logical_height"], 120.0);
+    assert_eq!(arr[0]["scale"], 2.0);
+    assert_eq!(arr[1]["width"], 30);
+    assert_eq!(arr[1]["height"], 15);
+    assert_eq!(arr[1]["bytes"], expected_rgb_bytes);
+    assert_eq!(arr[1]["color_type"], "Rgb8");
+    assert_eq!(arr[1]["logical_width"], 15.0);
+    assert_eq!(arr[1]["logical_height"], 7.5);
+
+    // Plain human-readable output for single and multiple files.
+    let human_single = Command::new(env!("CARGO_BIN_EXE_agent-snip"))
+        .args(["image", "info", SOURCE, "--scale", "2"])
+        .env_remove("AGENT")
+        .output()
+        .unwrap();
+    assert!(human_single.status.success());
+    let single_text = String::from_utf8(human_single.stdout).unwrap();
+    assert!(single_text.contains("440 × 240 px"));
+    assert!(single_text.contains("220 × 120 pt @2x"));
+    assert!(single_text.contains(&format!("{expected_source_bytes} B")));
+
+    let human_multi = Command::new(env!("CARGO_BIN_EXE_agent-snip"))
+        .args([
+            "image",
+            "info",
+            SOURCE,
+            rgb_path.to_str().unwrap(),
+            "--scale",
+            "2",
+        ])
+        .env_remove("AGENT")
+        .output()
+        .unwrap();
+    assert!(human_multi.status.success());
+    let multi_text = String::from_utf8(human_multi.stdout).unwrap();
+    assert_eq!(multi_text.lines().count(), 2);
+    assert!(multi_text.contains("15 × 7.50 pt @2x"));
+
+    // Invalid inputs exit 2: missing file, non-PNG file, non-positive / NaN scale.
+    let not_png = d.path().join("text.txt");
+    std::fs::write(&not_png, b"not a png").unwrap();
+    let missing = d.path().join("missing.png");
+    for args in [
+        vec!["image", "info", missing.to_str().unwrap()],
+        vec!["image", "info", not_png.to_str().unwrap()],
+        vec!["image", "info", SOURCE, "--scale", "0"],
+        vec!["image", "info", SOURCE, "--scale", "-2"],
+        vec!["image", "info", SOURCE, "--scale", "NaN"],
+    ] {
+        let failed = run(&args);
+        assert_eq!(failed.status.code(), Some(2), "{args:?}");
+    }
+}

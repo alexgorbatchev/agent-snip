@@ -3,7 +3,7 @@
 # What It Does
 
 - **Capture** a display, window, application, or rectangle.
-- **Inspect** pixels, ink bounds, and text contrast. Draw a coordinate grid or magnify a crop.
+- **Inspect** PNG metadata, pixels, ink bounds, color palettes, and contrast. Draw a coordinate grid or magnify a crop.
 - **Compare** two PNGs with a labeled comparison, changed-region classifications, and paired detail crops.
 - **Annotate** a screenshot with shapes, arrows, numbered steps, text, and pixelation. Downsample or tile a long capture for a vision model.
 

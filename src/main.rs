@@ -9,7 +9,7 @@ use clap::{CommandFactory, FromArgMatches};
 use cli::*;
 use cli_command_kit::{HelpOptions, Mode, SkillSource};
 use image::{
-    RgbaImage,
+    ImageDecoder, RgbaImage,
     imageops::{self, FilterType},
 };
 use serde_json::{Value, json};
@@ -39,6 +39,56 @@ fn sized(w: u32, h: u32) -> Result<()> {
         "image exceeds 100 megapixels or has zero size"
     );
     Ok(())
+}
+fn png_info(p: &Path, scale: f64) -> Result<Value> {
+    let bytes = std::fs::metadata(p)
+        .with_context(|| format!("cannot read {}", p.display()))?
+        .len();
+    let reader = image::ImageReader::open(p)
+        .with_context(|| format!("cannot open {}", p.display()))?
+        .with_guessed_format()?;
+    ensure!(
+        reader.format() == Some(image::ImageFormat::Png),
+        "expected a PNG: {}",
+        p.display()
+    );
+    let decoder = reader.into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    sized(width, height)?;
+    let color_type = format!("{:?}", decoder.color_type());
+    Ok(json!({
+        "path": path_text(p),
+        "width": width,
+        "height": height,
+        "bytes": bytes,
+        "color_type": color_type,
+        "scale": scale,
+        "logical_width": f64::from(width) / scale,
+        "logical_height": f64::from(height) / scale,
+    }))
+}
+fn format_num(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v:.2}")
+    }
+}
+fn format_info_line(entry: &Value) -> Option<String> {
+    let path = entry["path"].as_str()?;
+    let color_type = entry["color_type"].as_str()?;
+    let w = entry["width"].as_u64()?;
+    let h = entry["height"].as_u64()?;
+    let bytes = entry["bytes"].as_u64()?;
+    let scale = entry["scale"].as_f64()?;
+    let lw = entry["logical_width"].as_f64()?;
+    let lh = entry["logical_height"].as_f64()?;
+    Some(format!(
+        "{w} × {h} px ({} × {} pt @{}x)  {color_type}  {bytes} B  {path}",
+        format_num(lw),
+        format_num(lh),
+        format_num(scale),
+    ))
 }
 fn read(p: &Path) -> Result<RgbaImage> {
     let decoder = image::ImageReader::open(p)?.with_guessed_format()?;
@@ -227,6 +277,18 @@ fn transform(op: Image, m: &clap::ArgMatches) -> Result<(Value, bool)> {
                 max_failed_pixels,
             );
         }
+        Image::Info { inputs, scale } => {
+            ensure!(scale.is_finite() && scale > 0.0, "scale must be positive");
+            let mut items = Vec::with_capacity(inputs.len());
+            for input in &inputs {
+                items.push(png_info(input, scale)?);
+            }
+            if items.len() == 1 {
+                items.pop().unwrap()
+            } else {
+                Value::Array(items)
+            }
+        }
     };
     Ok((v, false))
 }
@@ -279,6 +341,17 @@ fn run() -> Result<bool> {
     use std::io::Write;
     if args.json || mode == Mode::Agent {
         writeln!(out, "{v}")?
+    } else if let Some(line) = format_info_line(&v) {
+        writeln!(out, "{line}")?
+    } else if let Some(arr) = v.as_array()
+        && !arr.is_empty()
+        && arr.iter().all(|item| item["color_type"].is_string())
+    {
+        for item in arr {
+            if let Some(line) = format_info_line(item) {
+                writeln!(out, "{line}")?;
+            }
+        }
     } else if let Some(path) = v["path"].as_str() {
         writeln!(out, "{} × {} px  {}", v["width"], v["height"], path)?;
         if let Some(summary) = v["analysis"]["summary"].as_str() {

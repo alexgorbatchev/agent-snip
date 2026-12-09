@@ -1,14 +1,30 @@
 use super::*;
+mod adb;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 mod outputs;
 #[cfg(target_os = "linux")]
-pub use linux::{shot, windows};
+pub use linux::windows;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{shot, windows};
+pub use macos::windows;
+
+pub fn shot(args: &Capture) -> Result<(RgbaImage, f64)> {
+    if let Some(serial) = &args.adb {
+        let serial = (!serial.is_empty()).then_some(serial.as_str());
+        return adb::shot(serial);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::shot(args)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::shot(args)
+    }
+}
 #[derive(serde::Serialize)]
 pub struct WindowInfo {
     pub id: u32,

@@ -52,6 +52,15 @@ pub struct Capture {
     /// Region in display coordinates (x,y,width,height)
     #[arg(long, group = "target", value_name = "X,Y,W,H")]
     pub region: Option<String>,
+    /// Capture a connected Android device via adb (optional device serial)
+    #[arg(
+        long,
+        group = "target",
+        value_name = "SERIAL",
+        num_args = 0..=1,
+        default_missing_value = ""
+    )]
+    pub adb: Option<String>,
     /// Fit to one pixel per point and a 1568 px edge
     #[arg(long)]
     pub small: bool,

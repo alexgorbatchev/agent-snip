@@ -897,3 +897,197 @@ fn image_info_reports_metadata_and_validates_inputs() {
         assert_eq!(failed.status.code(), Some(2), "{args:?}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn screen_capture_adb_and_error_paths() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = tempfile::tempdir().unwrap();
+    let bin_dir = d.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let args_log = d.path().join("adb-args.txt");
+    let mode_file = d.path().join("adb-mode.txt");
+    let big_png = d.path().join("big.png");
+    RgbaImage::from_pixel(2000, 1000, Rgba([20, 40, 80, 255]))
+        .save(&big_png)
+        .unwrap();
+
+    let fake_adb = bin_dir.join("adb");
+    let script = format!(
+        r#"#!/bin/sh
+printf '%s\n' "$*" > "{args_log}"
+mode=$(cat "{mode_file}")
+case "$mode" in
+  ok) cat "{source}" ;;
+  big) cat "{big_png}" ;;
+  no_device) echo "error: no devices/emulators found" >&2; exit 1 ;;
+  missing_serial) echo "error: device 'missing-1' not found" >&2; exit 1 ;;
+  multi) echo "error: more than one device/emulator" >&2; exit 1 ;;
+  generic) echo "daemon failure" >&2; exit 1 ;;
+  silent_fail) exit 1 ;;
+  empty) ;;
+  not_png) printf 'not a png payload' ;;
+esac
+"#,
+        args_log = args_log.display(),
+        mode_file = mode_file.display(),
+        source = std::fs::canonicalize(SOURCE).unwrap().display(),
+        big_png = big_png.display(),
+    );
+    std::fs::write(&fake_adb, script).unwrap();
+    std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let path_env = format!(
+        "{}:{}",
+        bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run_adb = |args: &[&str], custom_path: &str| -> Output {
+        Command::new(env!("CARGO_BIN_EXE_agent-snip"))
+            .args(args)
+            .env("AGENT", "1")
+            .env("PATH", custom_path)
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .output()
+            .unwrap()
+    };
+
+    // Capture without serial.
+    std::fs::write(&mode_file, "ok").unwrap();
+    let out_png = d.path().join("adb.png");
+    let o = run_adb(
+        &[
+            "screen",
+            "capture",
+            "--adb",
+            "-o",
+            out_png.to_str().unwrap(),
+        ],
+        &path_env,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["width"], 440);
+    assert_eq!(v["height"], 240);
+    assert_eq!(v["scale"], 1.0);
+    assert_eq!(
+        std::fs::read_to_string(&args_log).unwrap().trim(),
+        "exec-out screencap -p"
+    );
+
+    // Capture with explicit serial.
+    let o = run_adb(
+        &[
+            "screen",
+            "capture",
+            "--adb",
+            "emulator-5554",
+            "-o",
+            out_png.to_str().unwrap(),
+        ],
+        &path_env,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(
+        std::fs::read_to_string(&args_log).unwrap().trim(),
+        "-s emulator-5554 exec-out screencap -p"
+    );
+
+    // Capture with --small downscales a large device screenshot.
+    std::fs::write(&mode_file, "big").unwrap();
+    let o = run_adb(
+        &[
+            "screen",
+            "capture",
+            "--adb",
+            "--small",
+            "-o",
+            out_png.to_str().unwrap(),
+        ],
+        &path_env,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["width"], 1568);
+    assert_eq!(v["height"], 784);
+    assert!((v["scale"].as_f64().unwrap() - (1568.0 / 2000.0)).abs() < 1e-6);
+
+    // Capture with default temp-dir destination (scoped to test tempdir for cleanup).
+    std::fs::write(&mode_file, "ok").unwrap();
+    let capture_tmp = d.path().join("tmp");
+    std::fs::create_dir_all(&capture_tmp).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_agent-snip"))
+        .args(["screen", "capture", "--adb"])
+        .env("AGENT", "1")
+        .env("PATH", &path_env)
+        .env("TMPDIR", &capture_tmp)
+        .env_remove("HOME")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let default_path = std::path::PathBuf::from(v["path"].as_str().unwrap());
+    assert!(default_path.starts_with(capture_tmp.join("agent-snip")));
+    assert!(default_path.exists());
+
+    // Missing adb binary on PATH.
+    let missing = run_adb(&["screen", "capture", "--adb"], "");
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(
+        String::from_utf8(missing.stderr)
+            .unwrap()
+            .contains("adb not found on PATH")
+    );
+
+    // Error paths from adb output.
+    for (mode, args, needle) in [
+        (
+            "no_device",
+            vec!["screen", "capture", "--adb"],
+            "no adb device connected",
+        ),
+        (
+            "missing_serial",
+            vec!["screen", "capture", "--adb", "missing-1"],
+            "adb device 'missing-1' not found",
+        ),
+        (
+            "multi",
+            vec!["screen", "capture", "--adb"],
+            "multiple adb devices attached",
+        ),
+        (
+            "generic",
+            vec!["screen", "capture", "--adb"],
+            "daemon failure",
+        ),
+        (
+            "silent_fail",
+            vec!["screen", "capture", "--adb"],
+            "adb screencap failed",
+        ),
+        ("empty", vec!["screen", "capture", "--adb"], "empty output"),
+        ("not_png", vec!["screen", "capture", "--adb"], "non-PNG"),
+    ] {
+        std::fs::write(&mode_file, mode).unwrap();
+        let failed = run_adb(&args, &path_env);
+        assert_eq!(failed.status.code(), Some(2), "{mode}");
+        let err = String::from_utf8(failed.stderr).unwrap();
+        assert!(err.contains(needle), "mode={mode}, err={err}");
+    }
+
+    // Mutually exclusive with desktop targets.
+    for conflict in [
+        vec!["screen", "capture", "--adb", "--window", "1"],
+        vec!["screen", "capture", "--adb", "--app", "Demo"],
+        vec!["screen", "capture", "--adb", "--screen", "0"],
+        vec!["screen", "capture", "--adb", "--region", "0,0,10,10"],
+    ] {
+        let failed = run(&conflict);
+        assert_eq!(failed.status.code(), Some(2), "{conflict:?}");
+    }
+}

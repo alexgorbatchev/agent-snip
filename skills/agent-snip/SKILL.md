@@ -5,10 +5,10 @@ author: alexgorbatchev
 metadata:
   created_on: 2026-12-03 10:00
   status: current
-  last_modified: 2026-12-08 19:45
+  last_modified: 2026-12-08 19:35
 ---
 
-Use `AGENT=1` for JSON results and command-tree help. Start with `agent-snip window list`, then pass the visible window ID to `agent-snip screen capture --window ID`. Capture regions are display points. Image coordinates are source pixels and start at the top left. Use the reported sizes and scale factors when mapping measurements back to the original.
+Use `AGENT=1` for JSON results and command-tree help. Start with `agent-snip window list`, then pass the visible window ID to `agent-snip screen capture --window ID`. To capture a connected Android device or emulator directly, use `agent-snip screen capture --adb` or `--adb SERIAL` (mutually exclusive with desktop targets; requires `adb` on `PATH` and works with `--small` and `-o`). Capture regions are display points. Image coordinates are source pixels and start at the top left. Use the reported sizes and scale factors when mapping measurements back to the original.
 
 On macOS, window listing and screen capture exit 2 without prompting when the caller lacks Screen Recording permission. Grant access in System Settings > Privacy & Security > Screen & System Audio Recording, then restart the calling app.
 
@@ -76,6 +76,7 @@ flags:
   --window uint32: Visible window ID from window list
   --screen uint: Zero-based display index
   --region string: Region in display coordinates (x,y,width,height)
+  --adb string: Capture a connected Android device via adb (optional device serial)
   --small bool: Fit to one pixel per point and a 1568 px edge (default: "false")
   -o, --output path: Destination PNG
   -h, --help bool: Print help

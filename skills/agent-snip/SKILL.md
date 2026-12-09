@@ -5,14 +5,14 @@ author: alexgorbatchev
 metadata:
   created_on: 2026-12-03 10:00
   status: current
-  last_modified: 2026-12-08 19:35
+  last_modified: 2026-12-08 19:40
 ---
 
 Use `AGENT=1` for JSON results and command-tree help. Start with `agent-snip window list`, then pass the visible window ID to `agent-snip screen capture --window ID`. Capture regions are display points. Image coordinates are source pixels and start at the top left. Use the reported sizes and scale factors when mapping measurements back to the original.
 
 On macOS, window listing and screen capture exit 2 without prompting when the caller lacks Screen Recording permission. Grant access in System Settings > Privacy & Security > Screen & System Audio Recording, then restart the calling app.
 
-Use `agent-snip image fit` for a smaller copy or viewport tiles, `agent-snip image grid` for coordinates, and `agent-snip image crop` for full-resolution inspection. Grid labels occupy extra space on the bottom and right. Use `agent-snip image probe` to sample a pixel, measure ink spans, or calculate contrast. Spans are half-open. Box measurements report `background` and `foreground` (the two most frequent RGB colors), their contrast, and a `palette` array of up to `--colors` (default `8`) distinct opaque RGB colors ordered by frequency, each with `hex`, `rgb`, `pixels`, `share`, and `contrast` against `background`. Use opaque screenshots for display contrast.
+Use `agent-snip image fit` for a smaller copy or viewport tiles, `agent-snip image grid` for coordinates, and `agent-snip image crop` for full-resolution inspection. Grid labels occupy extra space on the bottom and right. Use `agent-snip image probe` to sample a pixel, measure ink spans, calculate contrast, or run a batch `--spec`. Spans are half-open. Box measurements report `background` and `foreground` (the two most frequent RGB colors), their contrast, `ink_box` (`[x, y, w, h]`) and `ink_center` (`[cx, cy]`, or `null` when solid background), and a `palette` array of up to `--colors` (default `8`) distinct opaque RGB colors ordered by frequency, each with `hex`, `rgb`, `pixels`, `share`, and `contrast` against `background`. Use opaque screenshots for display contrast.
 
 Use `agent-snip image diff` to compare two PNGs. When dimensions differ, both inputs are top-left aligned on a shared canvas (`max(width) × max(height)`), the overlap is diffed normally, padded-only strips outside the smaller input are hatched separately in the Diff panel and reported in `analysis.paddedPixels` and `analysis.paddedRegions`, and JSON output includes `before_size`, `after_size`, and `canvas_size`. The result contains changed regions, classifications and pixel counts. The third panel shows changed pixels in color and frames the detected regions with 2-pixel outlines. Use `--pixels-only` to show changes in grayscale levels 155–255 on black (with padded-only space in dark gray), without region outlines. Larger differences are brighter. Pixels detected as antialiasing are excluded from the highlights, regions and pixel count. Exit 1 means the configured pixel budget was exceeded (including padded-only pixels). Exit 2 indicates an error.
 
@@ -39,6 +39,21 @@ Use nonnegative integer coordinates in source pixels, measured from the top left
 ```json
 [{"tool":"color","value":"blue"},{"tool":"arrow","value":"10,30,48,30"},{"tool":"text","value":"60,20,Save, then exit"}]
 ```
+
+## Probe JSON spec
+
+Use `agent-snip image probe INPUT --spec FILE` or pass `--spec -` to read JSON from stdin.
+
+Supply an object with a non-empty `probes` array and an optional `compare` array:
+
+- Each `probes` entry has a unique non-empty `name` and exactly one of `at` (`[x, y]` or `"x,y"`) or `box` (`[x, y, width, height]` or `"x,y,width,height"`). Box entries may also set positive `colors` to override `--colors`.
+- Each `compare` entry names two probes (`a` and `b`) and an optional `name`. It compares their ink boxes (or 1×1 pixel for `at` probes) and returns `dx_center`, `dy_center`, `dx_left`, `dx_right`, `dy_top`, `dy_bottom`, `horizontal_gap`, and `vertical_gap` (negative when overlapping; `null` if either box is solid background).
+
+```json
+{"probes":[{"name":"icon","box":[16,20,24,24]},{"name":"title","box":[48,22,160,20]}],"compare":[{"name":"row","a":"icon","b":"title"}]}
+```
+
+Output is `{"probes": {"<name>": ...}, "compare": [...]}`. Malformed specs, duplicate names, unknown comparison targets, or out-of-bounds coordinates exit 2.
 
 ## Command reference
 
@@ -122,6 +137,7 @@ flags:
   --json bool: Emit machine-readable JSON (default: "false")
   --box string: Source pixel rectangle x,y,width,height
   --contrast string: Two #RRGGBB colors
+  --spec string: Read a JSON batch probe specification from a path or stdin (-)
   --colors uint32: Maximum palette colors reported for box probes (default: "8")
   -h, --help bool: Print help
 ```

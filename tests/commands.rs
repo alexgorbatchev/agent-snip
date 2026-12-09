@@ -665,3 +665,147 @@ fn probe_box_reports_color_palette_and_contrast() {
     let bad = run(&["image", "probe", p, "--box", "0,0,20,10", "--colors", "0"]);
     assert_eq!(bad.status.code(), Some(2));
 }
+
+#[test]
+fn probe_spec_batch_and_alignment_deltas() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let d = tempfile::tempdir().unwrap();
+    let img_path = d.path().join("layout.png");
+    let p = img_path.to_str().unwrap();
+
+    // 120x60 white canvas with:
+    // - icon ink at [12..24, 14..26] (12x12, center [18.0, 20.0])
+    // - title ink at [34..94, 16..24] (60x8, center [64.0, 20.0]) -> horizontal_gap=10, dy_center=0.0
+    // - subtitle ink at [34..74, 34..42] (40x8, center [54.0, 38.0]) -> dx_left=0 with title, vertical_gap=10
+    let mut img = RgbaImage::from_pixel(120, 60, Rgba([255, 255, 255, 255]));
+    for y in 14..26 {
+        for x in 12..24 {
+            img[(x, y)] = Rgba([0x10, 0x40, 0xA0, 255]);
+        }
+    }
+    for y in 16..24 {
+        for x in 34..94 {
+            img[(x, y)] = Rgba([0x20, 0x20, 0x20, 255]);
+        }
+    }
+    for y in 34..42 {
+        for x in 34..74 {
+            img[(x, y)] = Rgba([0x60, 0x60, 0x60, 255]);
+        }
+    }
+    img.save(&img_path).unwrap();
+
+    // Single --box reports ink_box and ink_center; solid box reports null.
+    let single = json(&["image", "probe", p, "--box", "10,10,20,20"]);
+    assert_eq!(single["ink_box"], serde_json::json!([12, 14, 12, 12]));
+    assert_eq!(single["ink_center"], serde_json::json!([18.0, 20.0]));
+    let blank = json(&["image", "probe", p, "--box", "0,0,8,8"]);
+    assert!(blank["ink_box"].is_null());
+    assert!(blank["ink_center"].is_null());
+
+    // Batch spec from file with array & string coords, per-probe colors, and compare pairs.
+    let spec_file = d.path().join("probe.json");
+    let spec_json = serde_json::json!({
+        "probes": [
+            {"name": "bg", "at": [0, 0]},
+            {"name": "icon_px", "at": "15,15"},
+            {"name": "icon", "box": [10, 10, 20, 20], "colors": 2},
+            {"name": "title", "box": "30,12,70,16"},
+            {"name": "subtitle", "box": [30, 30, 50, 16]},
+            {"name": "empty", "box": [0, 0, 8, 8]}
+        ],
+        "compare": [
+            {"name": "icon_to_title", "a": "icon", "b": "title"},
+            {"name": "title_to_sub", "a": "title", "b": "subtitle"},
+            {"a": "icon", "b": "empty"}
+        ]
+    });
+    std::fs::write(&spec_file, spec_json.to_string()).unwrap();
+
+    let v = json(&["image", "probe", p, "--spec", spec_file.to_str().unwrap()]);
+    assert_eq!(v["probes"]["bg"]["hex"], "#FFFFFF");
+    assert_eq!(v["probes"]["icon_px"]["hex"], "#1040A0");
+    assert_eq!(
+        v["probes"]["icon"]["ink_box"],
+        serde_json::json!([12, 14, 12, 12])
+    );
+    assert_eq!(
+        v["probes"]["icon"]["ink_center"],
+        serde_json::json!([18.0, 20.0])
+    );
+    assert_eq!(v["probes"]["icon"]["palette"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        v["probes"]["title"]["ink_box"],
+        serde_json::json!([34, 16, 60, 8])
+    );
+    assert_eq!(
+        v["probes"]["title"]["ink_center"],
+        serde_json::json!([64.0, 20.0])
+    );
+
+    let cmp = v["compare"].as_array().unwrap();
+    assert_eq!(cmp.len(), 3);
+    assert_eq!(cmp[0]["name"], "icon_to_title");
+    assert_eq!(cmp[0]["dx_center"], 46.0);
+    assert_eq!(cmp[0]["dy_center"], 0.0);
+    assert_eq!(cmp[0]["dx_left"], 22);
+    assert_eq!(cmp[0]["dx_right"], 70);
+    assert_eq!(cmp[0]["dy_top"], 2);
+    assert_eq!(cmp[0]["dy_bottom"], -2);
+    assert_eq!(cmp[0]["horizontal_gap"], 10);
+    assert_eq!(cmp[0]["vertical_gap"], -8);
+
+    assert_eq!(cmp[1]["name"], "title_to_sub");
+    assert_eq!(cmp[1]["dx_left"], 0);
+    assert_eq!(cmp[1]["vertical_gap"], 10);
+    assert_eq!(cmp[1]["horizontal_gap"], -40);
+
+    // Solid-background probe produces null deltas without failing the batch.
+    assert!(cmp[2]["dx_center"].is_null());
+    assert!(cmp[2]["horizontal_gap"].is_null());
+
+    // Stdin spec (--spec -) works identically.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agent-snip"))
+        .args(["image", "probe", p, "--spec", "-", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(spec_json.to_string().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdin_v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(stdin_v, v);
+
+    // Malformed / invalid specs exit 2.
+    for bad_spec in [
+        r#"not json"#,
+        r#"{"probes":[]}"#,
+        r#"{"probes":[{"name":"","at":[0,0]}]}"#,
+        r#"{"probes":[{"name":"a","at":[0,0]},{"name":"a","at":[1,1]}]}"#,
+        r#"{"probes":[{"name":"a"}]}"#,
+        r#"{"probes":[{"name":"a","at":[0,0],"box":[0,0,2,2]}]}"#,
+        r#"{"probes":[{"name":"a","at":[0,0],"colors":2}]}"#,
+        r#"{"probes":[{"name":"a","box":[0,0,2,2],"colors":0}]}"#,
+        r#"{"probes":[{"name":"a","at":[999,0]}]}"#,
+        r#"{"probes":[{"name":"a","box":[100,0,50,10]}]}"#,
+        r#"{"probes":[{"name":"a","at":[0,0]}],"compare":[{"a":"a","b":"missing"}]}"#,
+        r#"{"probes":[{"name":"a","at":[0,0]}],"extra":1}"#,
+    ] {
+        std::fs::write(&spec_file, bad_spec).unwrap();
+        let failed = run(&["image", "probe", p, "--spec", spec_file.to_str().unwrap()]);
+        assert_eq!(failed.status.code(), Some(2), "{bad_spec}");
+    }
+}

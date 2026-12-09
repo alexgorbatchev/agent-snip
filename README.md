@@ -65,8 +65,8 @@ agent-snip image diff tests/fixtures/before.png tests/fixtures/after.png \
 Download the archive for your platform from [GitHub Releases](https://github.com/alexgorbatchev/agent-snip/releases/latest). For Apple Silicon:
 
 ```sh
-curl -fLO https://github.com/alexgorbatchev/agent-snip/releases/download/v1.1.1/agent-snip_1.1.1_darwin_arm64.tar.gz
-tar -xzf agent-snip_1.1.1_darwin_arm64.tar.gz agent-snip
+curl -fLO https://github.com/alexgorbatchev/agent-snip/releases/download/v1.2.0/agent-snip_1.2.0_darwin_arm64.tar.gz
+tar -xzf agent-snip_1.2.0_darwin_arm64.tar.gz agent-snip
 install -m 755 agent-snip /usr/local/bin/agent-snip
 ```
 

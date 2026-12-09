@@ -427,3 +427,164 @@ fn clipped_text_fails_and_suggests_a_working_anchor() {
     );
     assert!(!dest.exists());
 }
+
+#[test]
+fn diff_handles_mismatched_dimensions() {
+    let d = tempfile::tempdir().unwrap();
+    let before = d.path().join("before.png");
+    let after = d.path().join("after.png");
+    let out = d.path().join("diff.png");
+    let crops = d.path().join("crops");
+    let before_path = before.to_str().unwrap();
+    let after_path = after.to_str().unwrap();
+    let out_path = out.to_str().unwrap();
+    let crops_path = crops.to_str().unwrap();
+
+    let black = Rgba([0, 0, 0, 255]);
+    let white = Rgba([255, 255, 255, 255]);
+    let blue = Rgba([30, 80, 200, 255]);
+
+    // Mismatched heights: 100x120 vs 100x80 with a changed block inside overlap.
+    let mut a = RgbaImage::from_pixel(100, 120, black);
+    let mut b = RgbaImage::from_pixel(100, 80, black);
+    for y in 10..26 {
+        for x in 10..26 {
+            b[(x, y)] = blue;
+        }
+    }
+    a.save(&before).unwrap();
+    b.save(&after).unwrap();
+
+    let v = json(&[
+        "image",
+        "diff",
+        before_path,
+        after_path,
+        "--crops-dir",
+        crops_path,
+        "-o",
+        out_path,
+    ]);
+    assert_eq!(v["before_size"], serde_json::json!([100, 120]));
+    assert_eq!(v["after_size"], serde_json::json!([100, 80]));
+    assert_eq!(v["canvas_size"], serde_json::json!([100, 120]));
+    assert_eq!(v["width"], 300);
+    assert_eq!(v["height"], 148);
+    assert_eq!(v["analysis"]["diffCount"], 256);
+    assert_eq!(v["analysis"]["paddedPixels"], 4000);
+    assert_eq!(v["analysis"]["beforeOnlyPixels"], 4000);
+    assert_eq!(v["analysis"]["afterOnlyPixels"], 0);
+    assert_eq!(v["analysis"]["paddedRegions"].as_array().unwrap().len(), 1);
+    assert_eq!(v["analysis"]["paddedRegions"][0]["source"], "before");
+    assert_eq!(
+        v["analysis"]["paddedRegions"][0]["box"],
+        serde_json::json!([0, 80, 100, 40])
+    );
+    assert_eq!(v["crops"].as_array().unwrap().len(), 1);
+
+    let composite = image::open(&out).unwrap().into_rgba8();
+    // Padded-only area in Diff panel (third panel starts at x=200, y=28) is hatched warm slate.
+    let pad_px = composite[(200 + 10, 28 + 90)];
+    assert!(pad_px == Rgba([76, 44, 54, 255]) || pad_px == Rgba([54, 34, 42, 255]));
+
+    // --stack lays the three panels vertically.
+    let stacked = json(&[
+        "image",
+        "diff",
+        before_path,
+        after_path,
+        "--stack",
+        "-o",
+        out_path,
+    ]);
+    assert_eq!(stacked["width"], 100);
+    assert_eq!(stacked["height"], (120 + 28) * 3);
+
+    // --pixels-only distinguishes padded-only area (gray 48/72) from unchanged (0) and changed (>=155).
+    let po = json(&[
+        "image",
+        "diff",
+        before_path,
+        after_path,
+        "--pixels-only",
+        "-o",
+        out_path,
+    ]);
+    assert_eq!(po["analysis"]["paddedPixels"], 4000);
+    let po_img = image::open(&out).unwrap().into_rgba8();
+    assert_eq!(po_img[(200 + 50, 28 + 50)], Rgba([0, 0, 0, 255]));
+    assert!(po_img[(200 + 15, 28 + 15)][0] >= 155);
+    let po_pad = po_img[(200 + 10, 28 + 90)][0];
+    assert!(po_pad == 48 || po_pad == 72);
+
+    // --max-failed-pixels accounts for padded pixels even when overlap matches.
+    let same_overlap = RgbaImage::from_pixel(100, 80, black);
+    same_overlap.save(&after).unwrap();
+    let exceeded = run(&[
+        "image",
+        "diff",
+        before_path,
+        after_path,
+        "--max-failed-pixels",
+        "0",
+        "-o",
+        out_path,
+    ]);
+    assert_eq!(exceeded.status.code(), Some(1));
+
+    // Mismatched widths and opposite heights (120x70 vs 90x100) produce before-only, after-only, and empty corner.
+    let wide = RgbaImage::from_pixel(120, 70, black);
+    let tall = RgbaImage::from_pixel(90, 100, black);
+    wide.save(&before).unwrap();
+    tall.save(&after).unwrap();
+    let crossed = json(&["image", "diff", before_path, after_path, "-o", out_path]);
+    assert_eq!(crossed["before_size"], serde_json::json!([120, 70]));
+    assert_eq!(crossed["after_size"], serde_json::json!([90, 100]));
+    assert_eq!(crossed["canvas_size"], serde_json::json!([120, 100]));
+    assert_eq!(crossed["analysis"]["beforeOnlyPixels"], 30 * 70);
+    assert_eq!(crossed["analysis"]["afterOnlyPixels"], 90 * 30);
+    assert_eq!(crossed["analysis"]["paddedPixels"], 30 * 70 + 90 * 30);
+    let crossed_img = image::open(&out).unwrap().into_rgba8();
+    // Bottom-right corner outside both images uses dark canvas chrome.
+    assert_eq!(crossed_img[(240 + 110, 28 + 90)], Rgba([31, 38, 52, 255]));
+    // After-only strip uses cool teal slate hatch.
+    let after_pad = crossed_img[(240 + 10, 28 + 85)];
+    assert!(after_pad == Rgba([40, 70, 78, 255]) || after_pad == Rgba([30, 52, 60, 255]));
+    json(&[
+        "image",
+        "diff",
+        before_path,
+        after_path,
+        "--pixels-only",
+        "-o",
+        out_path,
+    ]);
+    let crossed_po = image::open(&out).unwrap().into_rgba8();
+    assert_eq!(crossed_po[(240 + 110, 28 + 90)], Rgba([0, 0, 0, 255]));
+
+    // --match-moves works inside overlap when dimensions differ.
+    a = RgbaImage::from_pixel(112, 100, black);
+    b = RgbaImage::from_pixel(112, 80, black);
+    for y in 12..26 {
+        for x in 12..28 {
+            a[(x, y)] = white;
+            b[(x + 36, y + 18)] = white;
+        }
+    }
+    a.save(&before).unwrap();
+    b.save(&after).unwrap();
+    let moved = json(&[
+        "image",
+        "diff",
+        before_path,
+        after_path,
+        "--match-moves",
+        "-o",
+        out_path,
+    ]);
+    assert_eq!(moved["moves"].as_array().unwrap().len(), 1);
+    assert_eq!(moved["moves"][0]["dx"], 36);
+    assert_eq!(moved["moves"][0]["dy"], 18);
+    assert_eq!(moved["analysis"]["diffCount"], 0);
+    assert_eq!(moved["analysis"]["paddedPixels"], 112 * 20);
+}

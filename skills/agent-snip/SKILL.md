@@ -5,7 +5,7 @@ author: alexgorbatchev
 metadata:
   created_on: 2026-12-03 10:00
   status: current
-  last_modified: 2026-12-04 10:08
+  last_modified: 2026-12-08 19:30
 ---
 
 Use `AGENT=1` for JSON results and command-tree help. Start with `agent-snip window list`, then pass the visible window ID to `agent-snip screen capture --window ID`. Capture regions are display points. Image coordinates are source pixels and start at the top left. Use the reported sizes and scale factors when mapping measurements back to the original.
@@ -14,7 +14,7 @@ On macOS, window listing and screen capture exit 2 without prompting when the ca
 
 Use `agent-snip image fit` for a smaller copy or viewport tiles, `agent-snip image grid` for coordinates, and `agent-snip image crop` for full-resolution inspection. Grid labels occupy extra space on the bottom and right. Use `agent-snip image probe` to sample a pixel, measure ink spans, or calculate contrast. Spans are half-open. Box measurements use the two most frequent RGB colors. Use opaque screenshots for display contrast.
 
-Use `agent-snip image diff` on equal-sized PNGs. The result contains changed regions, classifications and pixel counts. The third panel shows changed pixels in color and frames the detected regions with 2-pixel outlines. Use `--pixels-only` to show changes in grayscale levels 155–255 on black, without region outlines. Larger differences are brighter. Pixels detected as antialiasing are excluded from the highlights, regions and pixel count. Exit 1 means the configured pixel budget was exceeded. Exit 2 indicates an error.
+Use `agent-snip image diff` to compare two PNGs. When dimensions differ, both inputs are top-left aligned on a shared canvas (`max(width) × max(height)`), the overlap is diffed normally, padded-only strips outside the smaller input are hatched separately in the Diff panel and reported in `analysis.paddedPixels` and `analysis.paddedRegions`, and JSON output includes `before_size`, `after_size`, and `canvas_size`. The result contains changed regions, classifications and pixel counts. The third panel shows changed pixels in color and frames the detected regions with 2-pixel outlines. Use `--pixels-only` to show changes in grayscale levels 155–255 on black (with padded-only space in dark gray), without region outlines. Larger differences are brighter. Pixels detected as antialiasing are excluded from the highlights, regions and pixel count. Exit 1 means the configured pixel budget was exceeded (including padded-only pixels). Exit 2 indicates an error.
 
 Use `--match-moves` to match nearby shifted content on a shared flat background. Clear matches are reported as `moves` with source and destination boxes and offsets. The Diff panel uses cyan outlines for move destinations and red outlines for remaining changes. Analysis and crops describe the remaining changes. `rawDiffCount` and the exit-code pixel budget still count changes at their original coordinates.
 

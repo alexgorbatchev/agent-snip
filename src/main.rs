@@ -199,7 +199,8 @@ fn transform(op: Image, m: &clap::ArgMatches) -> Result<(Value, bool)> {
             at,
             area,
             contrast,
-        } => measure::probe(input, at, area, contrast)?,
+            colors,
+        } => measure::probe(input, at, area, contrast, colors)?,
         Image::Diff {
             before,
             after,

@@ -148,6 +148,9 @@ pub enum Image {
         /// Two #RRGGBB colors
         #[arg(long, num_args = 2, group = "measurement")]
         contrast: Vec<String>,
+        /// Maximum palette colors reported for box probes
+        #[arg(long, default_value = "8")]
+        colors: u32,
     },
     /// Draw marks in argument order or load a JSON specification
     Mark {

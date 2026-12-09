@@ -23,7 +23,9 @@ pub fn probe(
     at: Option<String>,
     region: Option<String>,
     contrast: Vec<String>,
+    colors: u32,
 ) -> Result<Value> {
+    ensure!(colors > 0, "colors must be positive");
     if !contrast.is_empty() {
         ensure!(input.is_none(), "color contrast takes no input file");
         return Ok(
@@ -39,17 +41,41 @@ pub fn probe(
             .0;
         return Ok(json!({"at":[x,y],"rgb":[r,g,b],"alpha":a,"hex":hex([r,g,b])}));
     }
-    let [x, y, w, h] = area(&region.context("choose --at, --box or --contrast")?, &img)?;
-    let view = imageops::crop_imm(&img, x, y, w, h).to_image();
+    let rect = area(&region.context("choose --at, --box or --contrast")?, &img)?;
+    Ok(probe_box(&img, rect, colors))
+}
+
+fn probe_box(img: &RgbaImage, [x, y, w, h]: [u32; 4], colors: u32) -> Value {
+    let view = imageops::crop_imm(img, x, y, w, h).to_image();
+    let total = u64::from(w) * u64::from(h);
     let mut counts = BTreeMap::new();
+    let mut opaque = BTreeMap::new();
     for px in view.pixels() {
-        let [r, g, b, _] = px.0;
-        *counts.entry([r, g, b]).or_insert(0u32) += 1
+        let [r, g, b, a] = px.0;
+        *counts.entry([r, g, b]).or_insert(0u32) += 1;
+        if a == 255 {
+            *opaque.entry([r, g, b]).or_insert(0u32) += 1;
+        }
     }
     let mut ranked: Vec<_> = counts.into_iter().collect();
     ranked.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
     let bg = ranked[0].0;
     let fg = ranked.get(1).map_or(bg, |p| p.0);
+    let mut opaque_ranked: Vec<_> = opaque.into_iter().collect();
+    opaque_ranked.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let palette: Vec<Value> = opaque_ranked
+        .into_iter()
+        .take(colors as usize)
+        .map(|(rgb, pixels)| {
+            json!({
+                "hex": hex(rgb),
+                "rgb": rgb,
+                "pixels": pixels,
+                "share": f64::from(pixels) / total as f64,
+                "contrast": ratio(bg, rgb),
+            })
+        })
+        .collect();
     let mut bounds = [w, h, 0, 0];
     for (dx, dy, p) in view.enumerate_pixels() {
         if p.0[..3] != bg {
@@ -61,7 +87,13 @@ pub fn probe(
             ]
         }
     }
-    Ok(
-        json!({"box":[x,y,w,h],"background":hex(bg),"foreground":hex(fg),"contrast":ratio(bg,fg),"horizontal_span":(fg!=bg).then(||[x+bounds[0],x+bounds[2]]),"vertical_span":(fg!=bg).then(||[y+bounds[1],y+bounds[3]])}),
-    )
+    json!({
+        "box": [x, y, w, h],
+        "background": hex(bg),
+        "foreground": hex(fg),
+        "contrast": ratio(bg, fg),
+        "palette": palette,
+        "horizontal_span": (fg != bg).then(|| [x + bounds[0], x + bounds[2]]),
+        "vertical_span": (fg != bg).then(|| [y + bounds[1], y + bounds[3]]),
+    })
 }

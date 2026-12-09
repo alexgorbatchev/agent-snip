@@ -588,3 +588,80 @@ fn diff_handles_mismatched_dimensions() {
     assert_eq!(moved["analysis"]["diffCount"], 0);
     assert_eq!(moved["analysis"]["paddedPixels"], 112 * 20);
 }
+
+#[test]
+fn probe_box_reports_color_palette_and_contrast() {
+    let d = tempfile::tempdir().unwrap();
+    let img_path = d.path().join("palette.png");
+    let p = img_path.to_str().unwrap();
+
+    // 20x10 box (200 px):
+    // - background: white #FFFFFF (140 px)
+    // - text/body block: dark gray #202020 (30 px)
+    // - badge fill: blue #1E64D2 (20 px)
+    // - 1px thin border: mid gray #767676 (10 px)
+    let mut img = RgbaImage::from_pixel(20, 10, Rgba([255, 255, 255, 255]));
+    for y in 2..5 {
+        for x in 2..12 {
+            img[(x, y)] = Rgba([0x20, 0x20, 0x20, 255]);
+        }
+    }
+    for y in 6..8 {
+        for x in 2..12 {
+            img[(x, y)] = Rgba([0x1E, 0x64, 0xD2, 255]);
+        }
+    }
+    for x in 0..10 {
+        img[(x, 9)] = Rgba([0x76, 0x76, 0x76, 255]);
+    }
+    img.save(&img_path).unwrap();
+
+    // Default (--colors 8) returns all 4 opaque colors ordered by frequency.
+    let v = json(&["image", "probe", p, "--box", "0,0,20,10"]);
+    assert_eq!(v["background"], "#FFFFFF");
+    assert_eq!(v["foreground"], "#202020");
+    let palette = v["palette"].as_array().unwrap();
+    assert_eq!(palette.len(), 4);
+    assert_eq!(palette[0]["hex"], "#FFFFFF");
+    assert_eq!(palette[0]["rgb"], serde_json::json!([255, 255, 255]));
+    assert_eq!(palette[0]["pixels"], 140);
+    assert!((palette[0]["share"].as_f64().unwrap() - 0.70).abs() < 1e-9);
+    assert!((palette[0]["contrast"].as_f64().unwrap() - 1.0).abs() < 1e-9);
+
+    assert_eq!(palette[1]["hex"], "#202020");
+    assert_eq!(palette[1]["pixels"], 30);
+    assert!((palette[1]["share"].as_f64().unwrap() - 0.15).abs() < 1e-9);
+    assert!(
+        (palette[1]["contrast"].as_f64().unwrap() - v["contrast"].as_f64().unwrap()).abs() < 1e-9
+    );
+
+    assert_eq!(palette[2]["hex"], "#1E64D2");
+    assert_eq!(palette[2]["pixels"], 20);
+    assert_eq!(palette[3]["hex"], "#767676");
+    assert_eq!(palette[3]["pixels"], 10);
+    assert!((palette[3]["share"].as_f64().unwrap() - 0.05).abs() < 1e-9);
+    // WCAG contrast of #767676 on #FFFFFF is ~4.54:1.
+    let border_contrast = palette[3]["contrast"].as_f64().unwrap();
+    assert!(
+        border_contrast > 4.5 && border_contrast < 4.6,
+        "{border_contrast}"
+    );
+
+    // --colors truncates palette to top N entries.
+    let top2 = json(&["image", "probe", p, "--box", "0,0,20,10", "--colors", "2"]);
+    assert_eq!(top2["palette"].as_array().unwrap().len(), 2);
+    assert_eq!(top2["palette"][1]["hex"], "#202020");
+
+    // Single-color box returns 1 palette entry with share=1.0 and contrast=1.0.
+    let single = json(&["image", "probe", p, "--box", "15,0,5,5"]);
+    let single_pal = single["palette"].as_array().unwrap();
+    assert_eq!(single_pal.len(), 1);
+    assert_eq!(single_pal[0]["hex"], "#FFFFFF");
+    assert_eq!(single_pal[0]["pixels"], 25);
+    assert_eq!(single_pal[0]["share"], 1.0);
+    assert_eq!(single_pal[0]["contrast"], 1.0);
+
+    // --colors 0 is rejected with exit code 2.
+    let bad = run(&["image", "probe", p, "--box", "0,0,20,10", "--colors", "0"]);
+    assert_eq!(bad.status.code(), Some(2));
+}

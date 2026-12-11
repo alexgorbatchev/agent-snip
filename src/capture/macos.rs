@@ -8,6 +8,7 @@ use screencapturekit::{
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGMainDisplayID() -> u32;
 }
 
 fn content() -> Result<SCShareableContent> {
@@ -52,6 +53,11 @@ pub fn shot(args: &Capture) -> Result<(RgbaImage, f64)> {
             .into_iter()
             .find(|w| w.is_on_screen() && matches(args, &info(w)))
             .context("no matching visible window")?;
+        // A window filter asks the window server which displays the window
+        // spans, which aborts in a process that never connected to it. Any
+        // Core Graphics display query opens that connection.
+        // SAFETY: a read-only query with no arguments.
+        unsafe { CGMainDisplayID() };
         SCContentFilter::create().with_window(&w).build()?
     } else {
         let displays = c.displays();

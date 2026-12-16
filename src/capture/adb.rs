@@ -8,7 +8,9 @@ pub fn shot(serial: Option<&str>) -> Result<(RgbaImage, f64)> {
     if let Some(serial) = serial {
         cmd.args(["-s", serial]);
     }
-    cmd.args(["exec-out", "screencap", "-p"]);
+    // exec-out mixes device warnings (e.g. multiple displays) into the PNG.
+    // A non-PTY shell keeps stdout binary and routes diagnostics to stderr.
+    cmd.args(["shell", "-T", "screencap", "-p"]);
     let output = cmd.output().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             anyhow::anyhow!(

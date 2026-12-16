@@ -927,6 +927,11 @@ printf '%s\n' "$*" > "{args_log}"
 mode=$(cat "{mode_file}")
 case "$mode" in
   ok) cat "{source}" ;;
+  multiple_displays)
+    # exec-out merges the remote stderr stream into stdout.
+    case " $* " in *" exec-out "*) exec 2>&1 ;; esac
+    echo '[Warning] Multiple displays were found, but no display id was specified!' >&2
+    cat "{source}" ;;
   big) cat "{big_png}" ;;
   no_device) echo "error: no devices/emulators found" >&2; exit 1 ;;
   missing_serial) echo "error: device 'missing-1' not found" >&2; exit 1 ;;
@@ -981,7 +986,7 @@ esac
     assert_eq!(v["scale"], 1.0);
     assert_eq!(
         std::fs::read_to_string(&args_log).unwrap().trim(),
-        "exec-out screencap -p"
+        "shell -T screencap -p"
     );
 
     // Capture with explicit serial.
@@ -999,7 +1004,26 @@ esac
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(
         std::fs::read_to_string(&args_log).unwrap().trim(),
-        "-s emulator-5554 exec-out screencap -p"
+        "-s emulator-5554 shell -T screencap -p"
+    );
+
+    // A diagnostic on the device must not become part of the PNG.
+    std::fs::write(&mode_file, "multiple_displays").unwrap();
+    let fold_png = d.path().join("fold.png");
+    let o = run_adb(
+        &[
+            "screen",
+            "capture",
+            "--adb",
+            "-o",
+            fold_png.to_str().unwrap(),
+        ],
+        &path_env,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(
+        image::open(fold_png).unwrap().to_rgba8(),
+        image::open(SOURCE).unwrap().to_rgba8()
     );
 
     // Capture with --small downscales a large device screenshot.

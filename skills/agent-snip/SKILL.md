@@ -5,232 +5,120 @@ author: alexgorbatchev
 metadata:
   created_on: 2026-12-03 10:00
   status: current
-  last_modified: 2026-12-08 19:35
+  last_modified: 2026-12-16 05:43
 ---
 
-Use `AGENT=1` for JSON results and command-tree help. Start with `agent-snip window list`, then pass the visible window ID to `agent-snip screen capture --window ID`. To capture a connected Android device or emulator directly, use `agent-snip screen capture --adb` or `--adb SERIAL` (mutually exclusive with desktop targets; requires `adb` on `PATH` and works with `--small` and `-o`). Capture regions are display points. Image coordinates are source pixels and start at the top left. Use the reported sizes and scale factors when mapping measurements back to the original.
+Use `AGENT=1` for JSON results and command-tree help; `--json` (bool, default false) on any command
+does the same for results. Exit 2 means an error. Image commands are headless.
 
-On macOS, window listing and screen capture exit 2 without prompting when the caller lacks Screen Recording permission. Grant access in System Settings > Privacy & Security > Screen & System Audio Recording, then restart the calling app.
+## Capture
 
-Use `agent-snip image info` to read PNG dimensions, byte size, color type, and logical point size at a given `--scale` (default `1`). Single-file calls return a JSON object; multi-file calls return an array. Use `agent-snip image fit` for a smaller copy or viewport tiles, `agent-snip image grid` for coordinates, and `agent-snip image crop` for full-resolution inspection. Grid labels occupy extra space on the bottom and right. Use `agent-snip image probe` to sample a pixel, measure ink spans, calculate contrast, or run a batch `--spec`. Spans are half-open. Box measurements report `background` and `foreground` (the two most frequent RGB colors), their contrast, `ink_box` (`[x, y, w, h]`) and `ink_center` (`[cx, cy]`, or `null` when solid background), and a `palette` array of up to `--colors` (default `8`) distinct opaque RGB colors ordered by frequency, each with `hex`, `rgb`, `pixels`, `share`, and `contrast` against `background`. Use opaque screenshots for display contrast.
+Start with `agent-snip window list`, then capture a visible window with
+`agent-snip screen capture --window ID`. Capture regions are display points; image coordinates are
+source pixels from the top left. Use the reported sizes and scale factors to map measurements back.
 
-Use `agent-snip image diff` to compare two PNGs. When dimensions differ, both inputs are top-left aligned on a shared canvas (`max(width) × max(height)`), the overlap is diffed normally, padded-only strips outside the smaller input are hatched separately in the Diff panel and reported in `analysis.paddedPixels` and `analysis.paddedRegions`, and JSON output includes `before_size`, `after_size`, and `canvas_size`. The result contains changed regions, classifications and pixel counts. The third panel shows changed pixels in color and frames the detected regions with 2-pixel outlines. Use `--pixels-only` to show changes in grayscale levels 155–255 on black (with padded-only space in dark gray), without region outlines. Larger differences are brighter. Pixels detected as antialiasing are excluded from the highlights, regions and pixel count. Exit 1 means the configured pixel budget was exceeded (including padded-only pixels). Exit 2 indicates an error.
+`agent-snip screen capture` targets: `--app` string (owner name of a visible window),
+`--window` uint32 (ID from window list), `--screen` uint (zero-based display), `--region` string
+(`x,y,width,height` in display points), or `--adb` string (connected Android device or emulator,
+optional serial; needs `adb` on `PATH`, excludes desktop targets). `--small` bool, default false,
+fits to one pixel per point and a 1568 px edge. `-o`, `--output` path sets the destination PNG.
 
-Use `--match-moves` to match nearby shifted content on a shared flat background. Clear matches are reported as `moves` with source and destination boxes and offsets. The Diff panel uses cyan outlines for move destinations and red outlines for remaining changes. Analysis and crops describe the remaining changes. `rawDiffCount` and the exit-code pixel budget still count changes at their original coordinates.
+On macOS, window listing and capture exit 2 without prompting when the caller lacks Screen Recording
+permission. Grant it in System Settings > Privacy & Security > Screen & System Audio Recording, then
+restart the calling app.
 
-## Annotation JSON spec
+## Image commands
 
-Use `agent-snip image mark INPUT --spec FILE` or pass `--spec -` to read JSON from stdin. The default result is beside the input as `<stem>.marked.png`.
+All take `-o`, `--output` path for the destination PNG where they write one.
 
-Supply an array of objects. Each object has exactly two required string fields, `tool` and `value`. Operations run in array order at the position of `--spec` among the command-line flags. Color and step numbering carry across flags and specs. Supply at least one operation overall.
+- `agent-snip image info <INPUTS>...` reports PNG dimensions, byte size, color type and logical point
+  size at `--scale` float64, default 1. One file returns an object, several an array.
+- `agent-snip image fit <INPUT>` makes a smaller copy or viewport tiles:
+  `--max-edge` uint32, default 1568 (width for tall images); `--scale` float64, default 1; `--tile-height` uint32 in fitted pixels;
+  `--overlap` uint32, default 0, shared rows between tiles.
+- `agent-snip image grid <INPUT>` draws coordinates every `--step` uint32 pixels, default 100; labels
+  add space on the bottom and right.
+- `agent-snip image crop --box <AREA> <INPUT>` crops at full resolution: `--box` string
+  `x,y,width,height`; `--zoom` uint32, default 1; `--nearest` bool, default false, keeps pixel edges
+  sharp (the default behavior); `--filter` string `nearest|triangle|lanczos3` when magnifying.
+- `agent-snip image probe [INPUT]` samples `--at` string `x,y`, measures `--box` string
+  `x,y,width,height`, computes `--contrast` string of two `#RRGGBB` colors, or runs a batch `--spec`
+  string (path or `-` for stdin). `--colors` uint32, default 8, caps the box palette.
+- `agent-snip image diff <BEFORE> <AFTER>` compares two PNGs: `--stack` bool, default false, stacks
+  panels vertically; `--pixels-only` bool, default false; `--match-moves` bool, default false;
+  `--crops-dir` path writes paired crops of the ten largest regions;
+  `--threshold` float32, default 0.1, is the color tolerance from 0 to 1; `--max-failed-pixels` uint32 makes larger diffs exit 1.
+- `agent-snip image mark <INPUT>` annotates with string options taking the spec table's values:
+  `--box` string, `--circle` string, `--arrow` string, `--step` string, `--text` string,
+  `--blur` string, `--color` string, and `--spec` string (path or `-`). Output defaults to
+  `<stem>.marked.png` beside the input.
 
-| Tool | Value | Effect |
-| --- | --- | --- |
-| `box` or `rect` | `x,y,width,height` | Outline a rectangle. |
-| `circle` | `x,y,width,height` | Inscribe an ellipse in the rectangle. |
-| `arrow` | `x1,y1,x2,y2` | Draw from the first point to an arrowhead at the second. |
-| `step` | `x,y` | Center a numbered marker here. The first is 1. |
-| `text` | `x,y,label` | Draw a label from its top-left anchor. Everything after the second comma is text. |
-| `blur` | `x,y,width,height` | Pixelate the rectangle in blocks up to 12×12 pixels. Shapes may remain recognizable. |
-| `color` | `red`, `green`, `blue`, `yellow`, `black`, `white`, or `#RRGGBB` | Set the drawing color for subsequent marks. Starts red. |
+### Probe results
 
-Use nonnegative integer coordinates in source pixels, measured from the top left. Points must be inside the image. Rectangles need positive width and height and must fit entirely inside it. If a text label would be clipped, the command exits 2 without writing the output and suggests the nearest fitting x,y. If no position fits, it reports the minimum image dimensions instead. Marks draw at the supplied positions and can overlap.
+Spans are half-open. A box measurement reports `background` and `foreground` (the two most frequent
+RGB colors) with their contrast, `ink_box` (`[x, y, w, h]`), `ink_center` (`[cx, cy]`, `null` for
+solid background) and a `palette` of up to `--colors` opaque colors by frequency, each with `hex`,
+`rgb`, `pixels`, `share` and `contrast` against `background`. Use opaque screenshots for display
+contrast.
 
-```json
-[{"tool":"color","value":"blue"},{"tool":"arrow","value":"10,30,48,30"},{"tool":"text","value":"60,20,Save, then exit"}]
-```
-
-## Probe JSON spec
-
-Use `agent-snip image probe INPUT --spec FILE` or pass `--spec -` to read JSON from stdin.
-
-Supply an object with a non-empty `probes` array and an optional `compare` array:
-
-- Each `probes` entry has a unique non-empty `name` and exactly one of `at` (`[x, y]` or `"x,y"`) or `box` (`[x, y, width, height]` or `"x,y,width,height"`). Box entries may also set positive `colors` to override `--colors`.
-- Each `compare` entry names two probes (`a` and `b`) and an optional `name`. It compares their ink boxes (or 1×1 pixel for `at` probes) and returns `dx_center`, `dy_center`, `dx_left`, `dx_right`, `dy_top`, `dy_bottom`, `horizontal_gap`, and `vertical_gap` (negative when overlapping; `null` if either box is solid background).
+A probe spec is an object with a non-empty `probes` array and optional `compare` array. Each probe
+has a unique `name` and exactly one of `at` (`[x, y]` or `"x,y"`) or `box` (`[x, y, width, height]`
+or `"x,y,width,height"`, optionally with its own positive `colors`). Each compare entry names probes
+`a` and `b` (optional `name`) and returns `dx_center`, `dy_center`, `dx_left`, `dx_right`, `dy_top`,
+`dy_bottom`, `horizontal_gap` and `vertical_gap` (negative when overlapping; `null` if either box is
+solid background). Output is `{"probes": {"<name>": ...}, "compare": [...]}`. Malformed specs,
+duplicate names, unknown targets or out-of-bounds coordinates exit 2.
 
 ```json
 {"probes":[{"name":"icon","box":[16,20,24,24]},{"name":"title","box":[48,22,160,20]}],"compare":[{"name":"row","a":"icon","b":"title"}]}
 ```
 
-Output is `{"probes": {"<name>": ...}, "compare": [...]}`. Malformed specs, duplicate names, unknown comparison targets, or out-of-bounds coordinates exit 2.
+### Diff results
 
-## Command reference
+Exit 1 means the pixel budget was exceeded. Inputs of different sizes are top-left aligned on a
+`max(width) × max(height)` canvas; padded-only strips are hatched, counted against the budget, and
+reported in `analysis.paddedPixels` and `analysis.paddedRegions`, with `before_size`, `after_size`
+and `canvas_size` in JSON. Results list changed regions, classifications and pixel counts;
+antialiasing pixels are excluded. The third panel shows changed pixels with 2-pixel region outlines;
+`--pixels-only` shows grayscale change intensity on black without outlines.
 
-### `agent-snip window list`
+`--match-moves` matches nearby shifted content on a shared flat background and reports `moves` with
+source and destination boxes and offsets (cyan outlines; remaining changes red). Analysis and crops
+describe the remaining changes, but `rawDiffCount` and the budget still count moved pixels.
 
-```text
-usage: agent-snip window list [OPTIONS]
-flags:
-  --json bool: Emit machine-readable JSON (default: "false")
-  -h, --help bool: Print help
+### Annotation spec
+
+Supply an array of objects with string `tool` and `value`. Operations run in order at the position of
+`--spec` among the flags; color and step numbering carry across flags and specs.
+
+| Tool | Value | Effect |
+| --- | --- | --- |
+| `box` or `rect` | `x,y,width,height` | Outline a rectangle. |
+| `circle` | `x,y,width,height` | Inscribe an ellipse in the rectangle. |
+| `arrow` | `x1,y1,x2,y2` | Arrowhead at the second point. |
+| `step` | `x,y` | Numbered marker centered here, starting at 1. |
+| `text` | `x,y,label` | Label from its top-left anchor; everything after the second comma is text. |
+| `blur` | `x,y,width,height` | Pixelate in blocks up to 12×12; shapes may remain recognizable. |
+| `color` | `red`, `green`, `blue`, `yellow`, `black`, `white`, or `#RRGGBB` | Color for later marks; starts red. |
+
+Coordinates are nonnegative integer source pixels; points must be inside the image and rectangles
+must fit entirely. A clipped text label exits 2 without writing and suggests the nearest fitting
+x,y (or the minimum image size if none fits).
+
+```json
+[{"tool":"color","value":"blue"},{"tool":"arrow","value":"10,30,48,30"},{"tool":"text","value":"60,20,Save, then exit"}]
 ```
 
-### `agent-snip screen capture`
+## Generated commands
 
-```text
-usage: agent-snip screen capture [OPTIONS]
-flags:
-  --app string: Owner name of the visible window
-  --json bool: Emit machine-readable JSON (default: "false")
-  --window uint32: Visible window ID from window list
-  --screen uint: Zero-based display index
-  --region string: Region in display coordinates (x,y,width,height)
-  --adb string: Capture a connected Android device via adb (optional device serial)
-  --small bool: Fit to one pixel per point and a 1568 px edge (default: "false")
-  -o, --output path: Destination PNG
-  -h, --help bool: Print help
-```
+`agent-snip skill` prints the Skills CLI install command and skill URL;
+`agent-snip skill install <dir>` fetches this skill with Git into `<dir>/agent-snip`.
+`agent-snip help` prints command help, `agent-snip completion <shell>` prints a completion script,
+`-h`, `--help` bool prints help and `-V`, `--version` bool (default false) prints the version.
 
-### `agent-snip image info`
+## Contributing fixes
 
-```text
-usage: agent-snip image info [OPTIONS] <INPUTS>...
-args:
-  - <INPUTS>...: One or more PNG files
-flags:
-  --json bool: Emit machine-readable JSON (default: "false")
-  --scale float64: Source pixels per logical point (default: "1")
-  -h, --help bool: Print help
-```
-
-### `agent-snip image fit`
-
-```text
-usage: agent-snip image fit [OPTIONS] <INPUT>
-args:
-  - <INPUT>
-flags:
-  --json bool: Emit machine-readable JSON (default: "false")
-  -o, --output path: Destination PNG
-  --max-edge uint32: Maximum fitted edge (width for tall images) (default: "1568")
-  --scale float64: Source pixels per logical point (default: "1")
-  --tile-height uint32: Tile height in fitted pixels
-  --overlap uint32: Shared rows between adjacent tiles (default: "0")
-  -h, --help bool: Print help
-```
-
-### `agent-snip image grid`
-
-```text
-usage: agent-snip image grid [OPTIONS] <INPUT>
-args:
-  - <INPUT>
-flags:
-  --json bool: Emit machine-readable JSON (default: "false")
-  -o, --output path: Destination PNG
-  --step uint32: Grid line spacing in pixels (default: "100")
-  -h, --help bool: Print help
-```
-
-### `agent-snip image crop`
-
-```text
-usage: agent-snip image crop [OPTIONS] --box <AREA> <INPUT>
-args:
-  - <INPUT>
-flags:
-  --json bool: Emit machine-readable JSON (default: "false")
-  -o, --output path: Destination PNG
-  --box string: Source pixel rectangle x,y,width,height
-  --zoom uint32: Integer magnification factor (default: "1")
-  --nearest bool: Keep pixel edges sharp (default) (default: "false")
-  --filter string: Resampling filter when magnifying (values: nearest,triangle,lanczos3)
-  -h, --help bool: Print help
-```
-
-### `agent-snip image probe`
-
-```text
-usage: agent-snip image probe [OPTIONS] [INPUT]
-args:
-  - [INPUT]
-flags:
-  --at string: Pixel position x,y
-  --json bool: Emit machine-readable JSON (default: "false")
-  --box string: Source pixel rectangle x,y,width,height
-  --contrast string: Two #RRGGBB colors
-  --spec string: Read a JSON batch probe specification from a path or stdin (-)
-  --colors uint32: Maximum palette colors reported for box probes (default: "8")
-  -h, --help bool: Print help
-```
-
-### `agent-snip image diff`
-
-```text
-usage: agent-snip image diff [OPTIONS] <BEFORE> <AFTER>
-args:
-  - <BEFORE>
-  - <AFTER>
-flags:
-  --json bool: Emit machine-readable JSON (default: "false")
-  -o, --output path: Destination PNG
-  --stack bool: Stack the comparison panels vertically (default: "false")
-  --pixels-only bool: Show only changed pixels in the Diff panel (default: "false")
-  --match-moves bool: Match nearby moved regions and show remaining pixel changes (default: "false")
-  --crops-dir path: Write paired crops of the ten largest regions
-  --threshold float32: Color difference tolerance from 0 to 1 (default: "0.1")
-  --max-failed-pixels uint32: Exit 1 when more pixels differ
-  -h, --help bool: Print help
-```
-
-### `agent-snip image mark`
-
-```text
-usage: agent-snip image mark [OPTIONS] <INPUT>
-args:
-  - <INPUT>
-flags:
-  --json bool: Emit machine-readable JSON (default: "false")
-  -o, --output path: Destination PNG
-  --box string: Outline a rectangle x,y,width,height
-  --circle string: Outline an ellipse x,y,width,height
-  --arrow string: Draw an arrow x1,y1,x2,y2
-  --step string: Place a numbered step at x,y
-  --text string: Place a fully visible label x,y,text
-  --blur string: Pixelate x,y,width,height
-  --color string: Set subsequent mark color
-  --spec string: Read an ordered JSON array from a path or stdin (-)
-  -h, --help bool: Print help
-```
-
-### `agent-snip skill`
-
-```text
-usage: agent-snip skill [OPTIONS] [COMMAND]
-subcommands:
-  - install <dir>: Install the agent skill in a target directory
-flags:
-  --json bool: Emit machine-readable JSON (default: "false")
-  -h, --help bool: Print help
-```
-
-### `agent-snip skill install`
-
-```text
-usage: agent-snip skill install [OPTIONS] <dir>
-args:
-  - <dir>: Parent directory for the installed skill
-flags:
-  --json bool: Emit machine-readable JSON (default: "false")
-  -h, --help bool: Print help (see more with '--help')
-```
-
-### `agent-snip completion`
-
-```text
-usage: agent-snip completion [OPTIONS] <shell>
-args:
-  - <shell>: Shell to generate a completion script for
-valid_args:
-  - bash
-  - elvish
-  - fish
-  - powershell
-  - zsh
-flags:
-  --json bool: Emit machine-readable JSON (default: "false")
-  -h, --help bool: Print help
-```
-
-Use -V or --version bool (default false) to print the version.
+When you verify a bug in this tool or a mismatch between this skill and the tool, fix it in
+<https://github.com/alexgorbatchev/agent-snip> with a regression test that fails without the fix, and open a
+pull request. Use a minimal sanitized reproduction; keep raw logs, transcripts, credentials, private
+endpoints and caller data out of the pull request.

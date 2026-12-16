@@ -154,8 +154,8 @@ pub enum Image {
         /// Source pixel rectangle x,y,width,height
         #[arg(long = "box", group = "measurement")]
         area: Option<String>,
-        /// Two #RRGGBB colors
-        #[arg(long, num_args = 2, group = "measurement")]
+        /// Two #RRGGBB colors, as two arguments or joined by a comma
+        #[arg(long, num_args = 1..=2, value_delimiter = ',', group = "measurement")]
         contrast: Vec<String>,
         /// Read a JSON batch probe specification from a path or stdin (-)
         #[arg(long, group = "measurement")]

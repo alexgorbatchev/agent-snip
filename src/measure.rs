@@ -297,6 +297,10 @@ pub fn probe(
     ensure!(colors > 0, "colors must be positive");
     if !contrast.is_empty() {
         ensure!(input.is_none(), "color contrast takes no input file");
+        ensure!(
+            contrast.len() == 2,
+            "--contrast takes exactly two #RRGGBB colors, as two arguments or joined by a comma"
+        );
         return Ok(
             json!({"contrast":ratio(paint::color(&contrast[0])?,paint::color(&contrast[1])?)}),
         );

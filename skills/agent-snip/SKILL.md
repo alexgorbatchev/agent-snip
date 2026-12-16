@@ -5,7 +5,7 @@ author: alexgorbatchev
 metadata:
   created_on: 2026-12-03 10:00
   status: current
-  last_modified: 2026-12-16 05:43
+  last_modified: 2026-12-16 08:10
 ---
 
 Use `AGENT=1` for JSON results and command-tree help; `--json` (bool, default false) on any command
@@ -42,7 +42,7 @@ All take `-o`, `--output` path for the destination PNG where they write one.
   `x,y,width,height`; `--zoom` uint32, default 1; `--nearest` bool, default false, keeps pixel edges
   sharp (the default behavior); `--filter` string `nearest|triangle|lanczos3` when magnifying.
 - `agent-snip image probe [INPUT]` samples `--at` string `x,y`, measures `--box` string
-  `x,y,width,height`, computes `--contrast` string of two `#RRGGBB` colors, or runs a batch `--spec`
+  `x,y,width,height`, computes `--contrast` string from two `#RRGGBB` colors given as two arguments or joined by a comma, or runs a batch `--spec`
   string (path or `-` for stdin). `--colors` uint32, default 8, caps the box palette.
 - `agent-snip image diff <BEFORE> <AFTER>` compares two PNGs: `--stack` bool, default false, stacks
   panels vertically; `--pixels-only` bool, default false; `--match-moves` bool, default false;

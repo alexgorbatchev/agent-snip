@@ -173,6 +173,13 @@ fn differences_and_measurements() {
         json(&["image", "probe", "--contrast", "#000000", "#ffffff"])["contrast"],
         21.0
     );
+    assert_eq!(
+        json(&["image", "probe", "--contrast", "#000000,#ffffff"])["contrast"],
+        21.0
+    );
+    let o = run(&["image", "probe", "--contrast", "#000000"]);
+    assert_ne!(o.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("exactly two"));
     let v = json(&["image", "probe", SOURCE, "--at", "0,0"]);
     assert_eq!(v["hex"], "#1E3047");
     let v = json(&["image", "probe", SOURCE, "--box", "0,0,400,45"]);

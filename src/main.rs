@@ -113,6 +113,88 @@ fn path_text(p: &Path) -> String {
     }
     p.display().to_string()
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CaptureFormat {
+    Png,
+    Jpeg,
+}
+impl CaptureFormat {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpeg",
+        }
+    }
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Png => ".png",
+            Self::Jpeg => ".jpg",
+        }
+    }
+}
+fn is_stdout_path(p: &Path) -> bool {
+    p == Path::new("-")
+}
+fn resolve_capture_format(explicit: Option<&str>, output: Option<&Path>) -> CaptureFormat {
+    match explicit {
+        Some("jpeg") => return CaptureFormat::Jpeg,
+        Some("png") => return CaptureFormat::Png,
+        _ => {}
+    }
+    if let Some(ext) = output
+        .filter(|p| !is_stdout_path(p))
+        .and_then(|p| p.extension())
+        .and_then(|e| e.to_str())
+        && (ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg"))
+    {
+        return CaptureFormat::Jpeg;
+    }
+    CaptureFormat::Png
+}
+fn encode_capture(
+    img: &RgbaImage,
+    format: CaptureFormat,
+    quality: u8,
+    mut writer: impl std::io::Write,
+) -> Result<()> {
+    use image::ImageEncoder;
+    match format {
+        CaptureFormat::Png => {
+            image::codecs::png::PngEncoder::new(&mut writer).write_image(
+                img.as_raw(),
+                img.width(),
+                img.height(),
+                image::ExtendedColorType::Rgba8,
+            )?;
+        }
+        CaptureFormat::Jpeg => {
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut writer, quality)
+                .encode_image(img)?;
+        }
+    }
+    writer.flush()?;
+    Ok(())
+}
+fn save_capture(img: &RgbaImage, path: &Path, format: CaptureFormat, quality: u8) -> Result<Value> {
+    let mut tmp = tempfile::NamedTempFile::new_in(
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )?;
+    encode_capture(
+        img,
+        format,
+        quality,
+        std::io::BufWriter::new(tmp.as_file_mut()),
+    )?;
+    tmp.persist(path)?;
+    Ok(json!({
+        "path": path_text(path),
+        "width": img.width(),
+        "height": img.height(),
+        "format": format.as_str(),
+    }))
+}
 fn save(img: &RgbaImage, path: &Path) -> Result<Value> {
     let mut tmp = tempfile::NamedTempFile::new_in(
         path.parent()
@@ -313,9 +395,19 @@ fn run() -> Result<bool> {
         Subject::Screen {
             command: Screen::Capture(c),
         } => {
+            let to_stdout = c.output.as_deref().is_some_and(is_stdout_path);
+            ensure!(
+                !(to_stdout && args.json),
+                "--json cannot be used when writing binary image data to stdout (-o -)"
+            );
+            let format = resolve_capture_format(c.format.as_deref(), c.output.as_deref());
             let (img, scale) = capture::shot(&c)?;
             let w = img.width();
             let img = if c.small { fit(img, scale, 1568)? } else { img };
+            if to_stdout {
+                encode_capture(&img, format, c.quality, std::io::BufWriter::new(out.lock()))?;
+                return Ok(false);
+            }
             let path = match c.output {
                 Some(p) => p,
                 None => {
@@ -323,13 +415,13 @@ fn run() -> Result<bool> {
                     std::fs::create_dir_all(&dir)?;
                     tempfile::Builder::new()
                         .prefix("capture-")
-                        .suffix(".png")
+                        .suffix(format.extension())
                         .tempfile_in(dir)?
                         .into_temp_path()
                         .keep()?
                 }
             };
-            let mut v = save(&img, &path)?;
+            let mut v = save_capture(&img, &path, format, c.quality)?;
             v["scale"] = json!(scale * f64::from(img.width()) / f64::from(w));
             (v, false)
         }
@@ -391,5 +483,58 @@ mod tests {
             include_str!("../skills/agent-snip/SKILL.md"),
         );
         assert!(missing.is_empty(), "{missing:?}");
+    }
+    #[test]
+    fn capture_format_resolution_and_encoding() {
+        assert_eq!(resolve_capture_format(None, None), CaptureFormat::Png);
+        assert_eq!(
+            resolve_capture_format(None, Some(Path::new("-"))),
+            CaptureFormat::Png
+        );
+        assert_eq!(
+            resolve_capture_format(None, Some(Path::new("shot.png"))),
+            CaptureFormat::Png
+        );
+        assert_eq!(
+            resolve_capture_format(None, Some(Path::new("shot.jpg"))),
+            CaptureFormat::Jpeg
+        );
+        assert_eq!(
+            resolve_capture_format(None, Some(Path::new("shot.JPEG"))),
+            CaptureFormat::Jpeg
+        );
+        assert_eq!(
+            resolve_capture_format(Some("png"), Some(Path::new("shot.jpg"))),
+            CaptureFormat::Png
+        );
+        assert_eq!(
+            resolve_capture_format(Some("jpeg"), Some(Path::new("-"))),
+            CaptureFormat::Jpeg
+        );
+
+        let img = RgbaImage::from_fn(64, 48, |x, y| {
+            image::Rgba([
+                ((x * 7 + y * 3) % 256) as u8,
+                ((x * 5 + y * 11) % 256) as u8,
+                ((x * 13 + y * 2) % 256) as u8,
+                255,
+            ])
+        });
+        let mut png = Vec::new();
+        encode_capture(&img, CaptureFormat::Png, 85, &mut png).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let decoded_png = image::load_from_memory(&png).unwrap().into_rgba8();
+        assert_eq!(decoded_png, img);
+
+        let mut jpg_low = Vec::new();
+        let mut jpg_high = Vec::new();
+        encode_capture(&img, CaptureFormat::Jpeg, 20, &mut jpg_low).unwrap();
+        encode_capture(&img, CaptureFormat::Jpeg, 95, &mut jpg_high).unwrap();
+        assert!(jpg_low.starts_with(&[0xff, 0xd8, 0xff]));
+        assert!(jpg_high.starts_with(&[0xff, 0xd8, 0xff]));
+        assert!(jpg_low.len() < jpg_high.len());
+        let decoded_jpg = image::load_from_memory(&jpg_high).unwrap();
+        assert_eq!(decoded_jpg.width(), 64);
+        assert_eq!(decoded_jpg.height(), 48);
     }
 }

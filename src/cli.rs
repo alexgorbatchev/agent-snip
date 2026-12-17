@@ -64,7 +64,16 @@ pub struct Capture {
     /// Fit to one pixel per point and a 1568 px edge
     #[arg(long)]
     pub small: bool,
-    /// Destination PNG
+    /// Include the pointer cursor in the capture
+    #[arg(long)]
+    pub cursor: bool,
+    /// Output image format (inferred from .jpg/.jpeg output path, default png)
+    #[arg(long, value_parser = ["png", "jpeg"])]
+    pub format: Option<String>,
+    /// JPEG compression quality from 1 to 100
+    #[arg(long, default_value_t = 85, value_parser = clap::value_parser!(u8).range(1..=100))]
+    pub quality: u8,
+    /// Destination image path or - for raw binary stdout
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 }

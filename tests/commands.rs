@@ -1121,4 +1121,149 @@ esac
         let failed = run(&conflict);
         assert_eq!(failed.status.code(), Some(2), "{conflict:?}");
     }
+
+    // JPEG format inference from extension, explicit format override, and quality control.
+    std::fs::write(&mode_file, "ok").unwrap();
+    let inferred_jpg = d.path().join("adb.jpg");
+    let o = run_adb(
+        &[
+            "screen",
+            "capture",
+            "--adb",
+            "-o",
+            inferred_jpg.to_str().unwrap(),
+        ],
+        &path_env,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["format"], "jpeg");
+    assert_eq!(v["width"], 440);
+    assert_eq!(v["height"], 240);
+    let jpg_bytes = std::fs::read(&inferred_jpg).unwrap();
+    assert!(jpg_bytes.starts_with(&[0xff, 0xd8, 0xff]));
+    let decoded = image::load_from_memory(&jpg_bytes).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (440, 240));
+
+    let upper_jpeg = d.path().join("adb.JPEG");
+    let o = run_adb(
+        &[
+            "screen",
+            "capture",
+            "--adb",
+            "--quality",
+            "20",
+            "-o",
+            upper_jpeg.to_str().unwrap(),
+        ],
+        &path_env,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let low_q_bytes = std::fs::read(&upper_jpeg).unwrap();
+    assert!(low_q_bytes.starts_with(&[0xff, 0xd8, 0xff]));
+    assert!(low_q_bytes.len() < jpg_bytes.len());
+
+    let forced_png = d.path().join("forced.jpg");
+    let o = run_adb(
+        &[
+            "screen",
+            "capture",
+            "--adb",
+            "--format",
+            "png",
+            "-o",
+            forced_png.to_str().unwrap(),
+        ],
+        &path_env,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["format"], "png");
+    assert!(
+        std::fs::read(&forced_png)
+            .unwrap()
+            .starts_with(b"\x89PNG\r\n\x1a\n")
+    );
+
+    // Default temp-dir destination uses .jpg when --format jpeg is set.
+    let o = Command::new(env!("CARGO_BIN_EXE_agent-snip"))
+        .args(["screen", "capture", "--adb", "--format", "jpeg"])
+        .env("AGENT", "1")
+        .env("PATH", &path_env)
+        .env("TMPDIR", &capture_tmp)
+        .env_remove("HOME")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["format"], "jpeg");
+    let default_jpg = std::path::PathBuf::from(v["path"].as_str().unwrap());
+    assert_eq!(
+        default_jpg.extension().and_then(|e| e.to_str()),
+        Some("jpg")
+    );
+    assert!(
+        std::fs::read(&default_jpg)
+            .unwrap()
+            .starts_with(&[0xff, 0xd8, 0xff])
+    );
+
+    // Raw binary stdout streaming (-o -) in PNG and JPEG (must stay binary even with AGENT=1).
+    let o = run_adb(&["screen", "capture", "--adb", "-o", "-"], &path_env);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(o.stdout.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let streamed_png = image::load_from_memory(&o.stdout).unwrap().into_rgba8();
+    assert_eq!(streamed_png, image::open(SOURCE).unwrap().into_rgba8());
+
+    let o = run_adb(
+        &[
+            "screen",
+            "capture",
+            "--adb",
+            "--format",
+            "jpeg",
+            "--quality",
+            "75",
+            "--output",
+            "-",
+        ],
+        &path_env,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(o.stdout.starts_with(&[0xff, 0xd8, 0xff]));
+    let streamed_jpg = image::load_from_memory(&o.stdout).unwrap();
+    assert_eq!((streamed_jpg.width(), streamed_jpg.height()), (440, 240));
+
+    // --json conflicts with -o -.
+    let conflict_json = run_adb(
+        &["screen", "capture", "--adb", "-o", "-", "--json"],
+        &path_env,
+    );
+    assert_eq!(conflict_json.status.code(), Some(2));
+    assert!(
+        String::from_utf8(conflict_json.stderr)
+            .unwrap()
+            .contains("--json")
+    );
+
+    // --cursor fails clearly on --adb.
+    let adb_cursor = run_adb(&["screen", "capture", "--adb", "--cursor"], &path_env);
+    assert_eq!(adb_cursor.status.code(), Some(2));
+    assert!(
+        String::from_utf8(adb_cursor.stderr)
+            .unwrap()
+            .contains("--cursor is not supported with --adb")
+    );
+
+    // Invalid --quality and --format values exit 2.
+    for invalid in [
+        vec!["screen", "capture", "--quality", "0"],
+        vec!["screen", "capture", "--quality", "101"],
+        vec!["screen", "capture", "--format", "webp"],
+    ] {
+        let failed = run(&invalid);
+        assert_eq!(failed.status.code(), Some(2), "{invalid:?}");
+    }
 }

@@ -75,7 +75,10 @@ pub fn shot(args: &Capture) -> Result<(RgbaImage, f64)> {
     let info = SCShareableContentInfo::for_filter(&filter).context("missing content dimensions")?;
     let scale = f64::from(info.point_pixel_scale());
     let (w, h) = info.pixel_size();
-    let config = SCStreamConfiguration::new().with_width(w).with_height(h);
+    let config = SCStreamConfiguration::new()
+        .with_width(w)
+        .with_height(h)
+        .with_shows_cursor(args.cursor);
     let cg = SCScreenshotManager::capture_image(&filter, &config)
         .context("could not capture screenshot")?;
     let img = RgbaImage::from_raw(

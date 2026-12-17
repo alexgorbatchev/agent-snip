@@ -5,7 +5,7 @@ author: alexgorbatchev
 metadata:
   created_on: 2026-12-03 10:00
   status: current
-  last_modified: 2026-12-16 08:10
+  last_modified: 2026-12-17 15:00
 ---
 
 Use `AGENT=1` for JSON results and command-tree help; `--json` (bool, default false) on any command
@@ -21,7 +21,12 @@ source pixels from the top left. Use the reported sizes and scale factors to map
 `--window` uint32 (ID from window list), `--screen` uint (zero-based display), `--region` string
 (`x,y,width,height` in display points), or `--adb` string (connected Android device or emulator,
 optional serial; needs `adb` on `PATH`, excludes desktop targets). `--small` bool, default false,
-fits to one pixel per point and a 1568 px edge. `-o`, `--output` path sets the destination PNG.
+fits to one pixel per point and a 1568 px edge. `--cursor` bool, default false, composites the
+visible pointer cursor on Linux X11 and macOS (exits 2 on Wayland and `--adb`). `--format` string
+(`png|jpeg`) sets the output format (inferred from `.jpg`/`.jpeg` output paths, default `png`);
+`--quality` uint8, default 85 (1–100), sets JPEG compression quality. `-o`, `--output` path sets
+the destination file, or `-` to stream raw binary image bytes to stdout (incompatible with `--json`;
+`AGENT=1` keeps stdout strictly binary).
 
 On macOS, window listing and capture exit 2 without prompting when the caller lacks Screen Recording
 permission. Grant it in System Settings > Privacy & Security > Screen & System Audio Recording, then

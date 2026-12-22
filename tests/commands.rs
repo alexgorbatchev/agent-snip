@@ -937,6 +937,9 @@ case "$mode" in
   missing_serial) echo "error: device 'missing-1' not found" >&2; exit 1 ;;
   multi) echo "error: more than one device/emulator" >&2; exit 1 ;;
   generic) echo "daemon failure" >&2; exit 1 ;;
+  stdout_error) echo "transport closed"; exit 1 ;;
+  interrupted) printf '\211PNG\r\n\032\n\000\000\000\015IHDRpartial-frame'; exit 255 ;;
+  interrupted_error) printf '\211PNG\r\n\032\npartial-frame'; echo "transport disconnected" >&2; exit 1 ;;
   silent_fail) exit 1 ;;
   empty) ;;
   not_png) printf 'not a png payload' ;;
@@ -1097,6 +1100,21 @@ esac
             "daemon failure",
         ),
         (
+            "stdout_error",
+            vec!["screen", "capture", "--adb"],
+            "transport closed",
+        ),
+        (
+            "interrupted",
+            vec!["screen", "capture", "--adb"],
+            "exit status: 255",
+        ),
+        (
+            "interrupted_error",
+            vec!["screen", "capture", "--adb"],
+            "transport disconnected",
+        ),
+        (
             "silent_fail",
             vec!["screen", "capture", "--adb"],
             "adb screencap failed",
@@ -1107,7 +1125,12 @@ esac
         std::fs::write(&mode_file, mode).unwrap();
         let failed = run_adb(&args, &path_env);
         assert_eq!(failed.status.code(), Some(2), "{mode}");
+        assert!(failed.stdout.is_empty(), "mode={mode}");
         let err = String::from_utf8(failed.stderr).unwrap();
+        assert!(
+            !err.contains("partial-frame"),
+            "leaked partial image: {mode}"
+        );
         assert!(err.contains(needle), "mode={mode}, err={err}");
     }
 

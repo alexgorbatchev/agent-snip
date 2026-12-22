@@ -5,7 +5,7 @@ author: alexgorbatchev
 metadata:
   created_on: 2026-12-03 10:00
   status: current
-  last_modified: 2026-12-17 15:00
+  last_modified: 2026-12-21 16:23
 ---
 
 Use `AGENT=1` for JSON results and command-tree help; `--json` (bool, default false) on any command
@@ -26,7 +26,8 @@ visible pointer cursor on Linux X11 and macOS (exits 2 on Wayland and `--adb`). 
 (`png|jpeg`) sets the output format (inferred from `.jpg`/`.jpeg` output paths, default `png`);
 `--quality` uint8, default 85 (1–100), sets JPEG compression quality. `-o`, `--output` path sets
 the destination file, or `-` to stream raw binary image bytes to stdout (incompatible with `--json`;
-`AGENT=1` keeps stdout strictly binary).
+`AGENT=1` keeps stdout strictly binary). If an Android capture is interrupted,
+the error reports the diagnostic or exit status and omits partial PNG data.
 
 On macOS, window listing and capture exit 2 without prompting when the caller lacks Screen Recording
 permission. Grant it in System Settings > Privacy & Security > Screen & System Audio Recording, then

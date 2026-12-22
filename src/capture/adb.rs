@@ -21,9 +21,14 @@ pub fn shot(serial: Option<&str>) -> Result<(RgbaImage, f64)> {
         }
     })?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = match stderr.trim() {
+            // A disconnect can leave a partial PNG on stdout. Its signature isn't UTF-8.
+            "" => std::str::from_utf8(&output.stdout)
+                .unwrap_or_default()
+                .trim(),
+            message => message,
+        };
         let lower = detail.to_ascii_lowercase();
         if lower.contains("more than one device") {
             anyhow::bail!(

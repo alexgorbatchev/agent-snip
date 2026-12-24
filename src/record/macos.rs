@@ -30,9 +30,7 @@ pub fn record(job: &Job, args: &Record, frames: u64, output: &Path) -> Result<Re
     let crop = [left + area[0], top + area[1], area[2], area[3]];
     let mut writer = Writer::start(crop, args.fps, output)?;
 
-    // A limit at exactly the display's rate makes macOS drop frames that come a
-    // moment early. The timeline picks the right ones from a faster stream.
-    let interval = screencapturekit::cm::CMTime::new(1, args.fps as i32 * 2);
+    let interval = screencapturekit::cm::CMTime::new(1, args.fps as i32);
     let config = source
         .configuration(args.cursor)
         .with_pixel_format(PixelFormat::BGRA)

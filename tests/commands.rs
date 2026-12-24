@@ -1290,3 +1290,239 @@ esac
         assert_eq!(failed.status.code(), Some(2), "{invalid:?}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn screen_record_adb_and_error_paths() {
+    use std::{
+        fs,
+        os::unix::fs::PermissionsExt,
+        path::Path,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+
+    let d = tempfile::tempdir().unwrap();
+    let at = |name: &str| d.path().join(name);
+    let video = fs::canonicalize("tests/fixtures/motion.mp4").unwrap();
+    for (name, w, h) in [("screen.png", 64, 48), ("larger.png", 100, 80)] {
+        RgbaImage::from_pixel(w, h, Rgba([20, 40, 80, 255]))
+            .save(at(name))
+            .unwrap();
+    }
+    let install = |dir: &str, name: &str, body: String| {
+        fs::create_dir_all(at(dir)).unwrap();
+        let path = at(dir).join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let base = d.path().display();
+    let video = video.display();
+    install(
+        "bin",
+        "adb",
+        format!(
+            r#"mode=$(cat "{base}/mode")
+case "$*" in
+  *screencap*)
+    case "$mode" in
+      larger) cat "{base}/larger.png" ;;
+      *) cat "{base}/screen.png" ;;
+    esac ;;
+  *screenrecord*)
+    printf '%s\n' "$*" > "{base}/adb-args"
+    case "$mode" in
+      refused) echo "unable to configure encoder" >&2; exit 1 ;;
+      broken) printf 'not a video' ;;
+      endless) echo $$ > "{base}/pid"; exec sleep 60 ;;
+      *) cat "{video}" ;;
+    esac ;;
+esac
+"#
+        ),
+    );
+    install(
+        "bin",
+        "ffmpeg",
+        format!(
+            r#"case "$*" in *-encoders*) echo " V....D libx264  H.264"; exit ;; esac
+printf '%s\n' "$*" > "{base}/ffmpeg-args"
+if [ "$(cat "{base}/mode")" = encoder ]; then echo "disk full" >&2; exit 1; fi
+for last; do :; done
+cat "{video}" > "$last"
+"#
+        ),
+    );
+    install("no-x264", "ffmpeg", "echo ' V....D mpeg4'\n".into());
+    // Only the fakes and the basic tools they use, never a real ffmpeg.
+    let path = |dir: &str| format!("{}:/usr/bin:/bin", at(dir).display());
+    let command = |args: &[&str], path: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_agent-snip"));
+        command
+            .args(["screen", "record"])
+            .args(args)
+            .env("AGENT", "1")
+            .env("PATH", path)
+            .env("TMPDIR", at("tmp"))
+            .env_remove("HOME")
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY");
+        command
+    };
+    let mode = |name: &str| fs::write(at("mode"), name).unwrap();
+    let entries = |dir: &Path| fs::read_dir(dir).unwrap().count();
+    fs::create_dir_all(at("tmp")).unwrap();
+    fs::create_dir_all(at("out")).unwrap();
+    let out = at("out/clip.mp4");
+    let out = out.to_str().unwrap();
+
+    // The report describes the finished file.
+    mode("ok");
+    let o = command(
+        &[
+            "--adb",
+            "emulator-5554",
+            "--duration",
+            "1.5",
+            "--fps",
+            "30",
+            "-o",
+            out,
+        ],
+        &path("bin"),
+    )
+    .output()
+    .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["path"], out);
+    assert_eq!(
+        (v["width"].as_u64(), v["height"].as_u64()),
+        (Some(64), Some(48))
+    );
+    assert_eq!(v["bytes"], fs::metadata(out).unwrap().len());
+    assert_eq!(v["duration"], 1.0);
+    assert_eq!(v["fps"], 30.0);
+    assert_eq!(v["frames"], 30);
+    assert_eq!(v["missed_frames"], Value::Null);
+    assert_eq!(v["box"], serde_json::json!([0, 0, 64, 48]));
+    assert_eq!(v["padding"], serde_json::json!([0, 0]));
+    assert_eq!(entries(&at("out")), 1, "helper files left behind");
+    let sent = fs::read_to_string(at("adb-args")).unwrap();
+    assert!(sent.starts_with("-s emulator-5554 shell -T "), "{sent}");
+    // Whole seconds with room to trim, and the file's name removed on the device.
+    assert!(sent.contains("screenrecord --time-limit 3 "), "{sent}");
+    assert!(sent.contains("rm -f $f"), "{sent}");
+    let encoded = fs::read_to_string(at("ffmpeg-args")).unwrap();
+    assert!(encoded.contains("fps=30,"), "{encoded}");
+    assert!(encoded.contains("-frames:v 45 "), "{encoded}");
+
+    // A box is cropped at full resolution, with odd sizes padded by a pixel.
+    let o = command(
+        &["--adb", "--duration", "180", "--box", "3,5,21,12"],
+        &path("bin"),
+    )
+    .env("AGENT", "0")
+    .output()
+    .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let line = String::from_utf8(o.stdout).unwrap();
+    assert!(line.starts_with("64 × 48 px  1 s  30 fps  "), "{line}");
+    let default = Path::new(line.trim().rsplit("  ").next().unwrap());
+    assert!(default.starts_with(at("tmp/agent-snip")), "{line}");
+    assert!(default.exists());
+    assert_eq!(entries(&at("tmp/agent-snip")), 1);
+    let encoded = fs::read_to_string(at("ffmpeg-args")).unwrap();
+    assert!(encoded.contains("crop=21:12:3:5,pad=22:12"), "{encoded}");
+    assert!(encoded.contains("-frames:v 10800 "), "{encoded}");
+    // The device's own limit is 180 seconds.
+    let sent = fs::read_to_string(at("adb-args")).unwrap();
+    assert!(sent.contains("--time-limit 180 "), "{sent}");
+
+    // Failures name their cause, keep an earlier video and leave nothing new.
+    let kept = fs::read(out).unwrap();
+    let ok = path("bin");
+    let unready = path("no-x264");
+    let adb = ["--adb", "--duration", "1", "-o", out];
+    let with = |extra: &[&'static str]| -> Vec<&str> {
+        adb.iter().copied().chain(extra.iter().copied()).collect()
+    };
+    for (name, args, path, needle) in [
+        ("refused", with(&[]), &ok, "unable to configure encoder"),
+        ("broken", with(&[]), &ok, "unreadable video"),
+        ("larger", with(&[]), &ok, "instead of its full 100 × 80 px"),
+        ("encoder", with(&[]), &ok, "disk full"),
+        (
+            "ok",
+            with(&["--box", "60,0,5,5"]),
+            &ok,
+            "--box 60,0,5,5 is outside the 64 × 48 px target",
+        ),
+        ("ok", with(&["--box", "1,2,3"]), &ok, "invalid --box"),
+        ("ok", with(&["--cursor"]), &ok, "--cursor is not supported"),
+        ("ok", with(&[]), &unready, "no libx264 encoder"),
+        ("ok", with(&[]), &String::new(), "ffmpeg not found on PATH"),
+    ] {
+        mode(name);
+        let failed = command(&args, path).output().unwrap();
+        let err = String::from_utf8(failed.stderr).unwrap();
+        assert_eq!(failed.status.code(), Some(2), "{needle}: {err}");
+        assert!(failed.stdout.is_empty(), "{needle}");
+        assert!(err.contains(needle), "{needle}: {err}");
+        assert_eq!(fs::read(out).unwrap(), kept, "{needle}");
+        assert_eq!(entries(&at("out")), 1, "{needle}");
+    }
+
+    // Interruption stops the helper process and removes unfinished files.
+    mode("endless");
+    let child = command(&["--adb", "--duration", "60"], &ok)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while fs::read_to_string(at("pid"))
+        .unwrap_or_default()
+        .trim()
+        .is_empty()
+    {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let signal = |args: &[&str]| Command::new("kill").args(args).output().unwrap().status;
+    assert!(signal(&["-TERM", &child.id().to_string()]).success());
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("recording interrupted"));
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let pid = fs::read_to_string(at("pid")).unwrap();
+    assert!(!signal(&["-0", pid.trim()]).success(), "adb still runs");
+    assert_eq!(entries(&at("tmp/agent-snip")), 1);
+}
+
+#[test]
+fn screen_record_rejects_invalid_arguments() {
+    for (args, needle) in [
+        (vec![], "--duration"),
+        (vec!["--duration", "0"], "0.1 to 180"),
+        (vec!["--duration", "181"], "0.1 to 180"),
+        (vec!["--duration", "NaN"], "0.1 to 180"),
+        (vec!["--duration", "1", "--fps", "0"], "--fps"),
+        (vec!["--duration", "1", "--fps", "61"], "--fps"),
+        (vec!["--duration", "1", "-o", "clip.webm"], ".mp4"),
+        (vec!["--duration", "1", "-o", "-"], ".mp4"),
+        (
+            vec!["--duration", "1", "--adb", "--window", "1"],
+            "--window",
+        ),
+        (
+            vec!["--duration", "1", "-o", "missing-directory/clip.mp4"],
+            "cannot write to",
+        ),
+    ] {
+        let failed = run(&[vec!["screen", "record"], args.clone()].concat());
+        assert_eq!(failed.status.code(), Some(2), "{args:?}");
+        let err = String::from_utf8(failed.stderr).unwrap();
+        assert!(err.contains(needle), "{args:?}: {err}");
+    }
+}

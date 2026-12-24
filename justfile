@@ -47,6 +47,9 @@ test-bare: static
 test-macos: build
     sh tests/live/macos.sh
 
+test-android serial: build
+    sh tests/live/android.sh {{serial}}
+
 # Remove ignored, reinstallable outputs and expired scratch files
 clean:
     #!/bin/sh

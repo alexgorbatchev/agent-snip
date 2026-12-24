@@ -1,11 +1,11 @@
 ---
 name: agent-snip
-description: Capture visible windows and screens, fit and annotate PNGs, and measure visual differences from the terminal.
+description: Capture or record visible windows, screens and Android devices, fit and annotate PNGs, and measure visual differences from the terminal.
 author: alexgorbatchev
 metadata:
   created_on: 2026-12-03 10:00
   status: current
-  last_modified: 2026-12-21 16:23
+  last_modified: 2026-12-23 17:20
 ---
 
 Use `AGENT=1` for JSON results and command-tree help; `--json` (bool, default false) on any command
@@ -32,6 +32,42 @@ the error reports the diagnostic or exit status and omits partial PNG data.
 On macOS, window listing and capture exit 2 without prompting when the caller lacks Screen Recording
 permission. Grant it in System Settings > Privacy & Security > Screen & System Audio Recording, then
 restart the calling app.
+
+## Record
+
+`agent-snip screen record --duration SECONDS` records motion to a silent H.264 MP4 with a constant
+frame rate, then exits. It takes the targets of `screen capture`: `--app` string, `--window` uint32,
+`--screen` uint, `--region` string or `--adb` string; the default is the main display.
+
+- `--duration` float64, required, 0.1 to 180 seconds.
+- `--fps` uint32, default 60, from 1 to 60.
+- `--box` string `x,y,width,height` records only that part of the target, in source pixels from its top
+  left. These are the coordinates of a full-size `screen capture` of the same target, so take a still,
+  read the box with `image grid`, then record. A box outside the target exits 2 before recording.
+- `--cursor` bool, default false, includes the pointer on X11 and macOS (exits 2 on Wayland and `--adb`).
+- `-o`, `--output` path must end in `.mp4`; the default is a new file in `agent-snip/` in the system
+  temporary directory. An existing file is replaced only by a complete recording.
+
+The command blocks while it records, so start it in the background, trigger the motion after about a
+second (two for `--adb`), and wait for it to exit. Allow extra time for encoding.
+
+Results: `path`, `width`, `height`, `bytes`, `duration`, `fps`, `frames`, `format`, `codec`, `scale`
+(pixels per point), `box` (recorded source pixels), `padding` (`[right, bottom]`; an odd size gains
+one repeated pixel, because H.264 needs even sizes) and `missed_frames` (slots that repeat the previous
+frame because a busy Linux machine was late; `null` on macOS and Android, which don't report it). If it
+is high, lower `--fps` or record a smaller `--box`.
+
+Exit 2 also covers interruption (SIGINT, SIGTERM, SIGHUP), a target that closes, and a recording that
+cannot finish in time; none leaves a video, helper process or device file.
+
+- Linux desktops and `--adb` need `ffmpeg` with `libx264` on `PATH`. The Mac's own screen does not.
+- Window recordings leave out overlapping windows on macOS and X11 (Composite extension required).
+  macOS can include child windows. On Wayland (wlroots only) they show the visible contents of the
+  window's starting rectangle, overlaps included; keep the window on top and still.
+- The frame size is fixed at the start. Keep the window's size and the device's rotation unchanged.
+- `--adb` records the whole device screen, notifications included; protected content is black.
+
+To crop a video that already exists, use `ffmpeg -i in.mp4 -vf crop=W:H:X:Y out.mp4`.
 
 ## Image commands
 

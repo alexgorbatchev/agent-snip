@@ -4,6 +4,7 @@ mod compare;
 mod measure;
 mod moves;
 mod paint;
+mod record;
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches};
 use cli::*;
@@ -22,16 +23,16 @@ fn numbers<const N: usize>(s: &str) -> Result<[u32; N]> {
         .try_into()
         .map_err(|_| anyhow::anyhow!("expected {N} comma-separated coordinates"))
 }
+fn fits([x, y, w, h]: [u32; 4], width: u32, height: u32) -> bool {
+    w > 0
+        && h > 0
+        && x.checked_add(w).is_some_and(|r| r <= width)
+        && y.checked_add(h).is_some_and(|b| b <= height)
+}
 fn area(s: &str, img: &RgbaImage) -> Result<[u32; 4]> {
-    let [x, y, w, h] = numbers(s)?;
-    ensure!(
-        w > 0
-            && h > 0
-            && x.checked_add(w).is_some_and(|r| r <= img.width())
-            && y.checked_add(h).is_some_and(|b| b <= img.height()),
-        "box outside image"
-    );
-    Ok([x, y, w, h])
+    let area = numbers(s)?;
+    ensure!(fits(area, img.width(), img.height()), "box outside image");
+    Ok(area)
 }
 fn sized(w: u32, h: u32) -> Result<()> {
     ensure!(
@@ -131,6 +132,15 @@ impl CaptureFormat {
             Self::Jpeg => ".jpg",
         }
     }
+}
+fn temp_output(prefix: &str, suffix: &str) -> Result<tempfile::TempPath> {
+    let dir = std::env::temp_dir().join("agent-snip");
+    std::fs::create_dir_all(&dir)?;
+    Ok(tempfile::Builder::new()
+        .prefix(prefix)
+        .suffix(suffix)
+        .tempfile_in(dir)?
+        .into_temp_path())
 }
 fn is_stdout_path(p: &Path) -> bool {
     p == Path::new("-")
@@ -410,21 +420,15 @@ fn run() -> Result<bool> {
             }
             let path = match c.output {
                 Some(p) => p,
-                None => {
-                    let dir = std::env::temp_dir().join("agent-snip");
-                    std::fs::create_dir_all(&dir)?;
-                    tempfile::Builder::new()
-                        .prefix("capture-")
-                        .suffix(format.extension())
-                        .tempfile_in(dir)?
-                        .into_temp_path()
-                        .keep()?
-                }
+                None => temp_output("capture-", format.extension())?.keep()?,
             };
             let mut v = save_capture(&img, &path, format, c.quality)?;
             v["scale"] = json!(scale * f64::from(img.width()) / f64::from(w));
             (v, false)
         }
+        Subject::Screen {
+            command: Screen::Record(r),
+        } => (record::record(r)?, false),
         Subject::Image { command } => transform(
             command,
             matches.subcommand().unwrap().1.subcommand().unwrap().1,
@@ -444,6 +448,8 @@ fn run() -> Result<bool> {
                 writeln!(out, "{line}")?;
             }
         }
+    } else if let Some(line) = record::summary(&v) {
+        writeln!(out, "{line}")?
     } else if let Some(path) = v["path"].as_str() {
         writeln!(out, "{} × {} px  {}", v["width"], v["height"], path)?;
         if let Some(summary) = v["analysis"]["summary"].as_str() {

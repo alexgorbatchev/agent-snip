@@ -17,7 +17,7 @@ pub enum Subject {
         #[command(subcommand)]
         command: Window,
     },
-    /// Capture the desktop
+    /// Capture or record the desktop or an Android device
     Screen {
         #[command(subcommand)]
         command: Screen,
@@ -37,9 +37,11 @@ pub enum Window {
 pub enum Screen {
     /// Capture the main display or a specific target
     Capture(Capture),
+    /// Record the main display or a specific target to an MP4 video
+    Record(Record),
 }
 #[derive(Args)]
-pub struct Capture {
+pub struct Target {
     /// Owner name of the visible window
     #[arg(long, group = "target")]
     pub app: Option<String>,
@@ -52,7 +54,7 @@ pub struct Capture {
     /// Region in display coordinates (x,y,width,height)
     #[arg(long, group = "target", value_name = "X,Y,W,H")]
     pub region: Option<String>,
-    /// Capture a connected Android device via adb (optional device serial)
+    /// Connected Android device via adb (optional device serial)
     #[arg(
         long,
         group = "target",
@@ -61,6 +63,11 @@ pub struct Capture {
         default_missing_value = ""
     )]
     pub adb: Option<String>,
+}
+#[derive(Args)]
+pub struct Capture {
+    #[command(flatten)]
+    pub target: Target,
     /// Fit to one pixel per point and a 1568 px edge
     #[arg(long)]
     pub small: bool,
@@ -76,6 +83,32 @@ pub struct Capture {
     /// Destination image path or - for raw binary stdout
     #[arg(short, long)]
     pub output: Option<PathBuf>,
+}
+#[derive(Args)]
+pub struct Record {
+    #[command(flatten)]
+    pub target: Target,
+    /// Seconds to record, from 0.1 to 180
+    #[arg(long, value_name = "SECONDS", value_parser = seconds)]
+    pub duration: f64,
+    /// Constant frame rate of the video, from 1 to 60
+    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=60))]
+    pub fps: u32,
+    /// Record only this part of the target, in its source pixels x,y,width,height
+    #[arg(long = "box", value_name = "X,Y,W,H")]
+    pub area: Option<String>,
+    /// Include the pointer cursor in the recording
+    #[arg(long)]
+    pub cursor: bool,
+    /// Destination .mp4 path
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+}
+fn seconds(s: &str) -> Result<f64, String> {
+    s.parse()
+        .ok()
+        .filter(|n| (0.1..=180.).contains(n))
+        .ok_or_else(|| "expected seconds from 0.1 to 180".into())
 }
 #[derive(Args)]
 pub struct FileArgs {

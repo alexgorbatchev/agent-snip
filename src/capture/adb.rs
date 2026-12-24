@@ -1,25 +1,55 @@
 use super::*;
 use image::{DynamicImage, ImageDecoder};
 use std::io::Cursor;
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 
-pub fn shot(serial: Option<&str>) -> Result<(RgbaImage, f64)> {
+/// An adb command for the chosen device. An empty serial means the only one.
+pub fn command(serial: &str) -> Command {
     let mut cmd = Command::new("adb");
-    if let Some(serial) = serial {
+    if !serial.is_empty() {
         cmd.args(["-s", serial]);
     }
+    cmd
+}
+pub fn not_started(err: std::io::Error) -> anyhow::Error {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        anyhow::anyhow!(
+            "adb not found on PATH; install Android platform-tools and ensure adb is on PATH"
+        )
+    } else {
+        anyhow::Error::new(err).context("failed to execute adb")
+    }
+}
+/// Explain a failed device command from its diagnostic.
+pub fn failure(serial: &str, tool: &str, detail: &str, status: ExitStatus) -> anyhow::Error {
+    let lower = detail.to_ascii_lowercase();
+    if lower.contains("more than one device") {
+        return anyhow::anyhow!(
+            "multiple adb devices attached; pass a serial with --adb <SERIAL> (see `adb devices`)"
+        );
+    }
+    if lower.contains("no devices/emulators found")
+        || (lower.contains("device") && lower.contains("not found"))
+    {
+        if !serial.is_empty() {
+            return anyhow::anyhow!("adb device '{serial}' not found; check `adb devices`");
+        }
+        return anyhow::anyhow!(
+            "no adb device connected; connect an Android device or emulator and verify with `adb devices`"
+        );
+    }
+    if detail.is_empty() {
+        return anyhow::anyhow!("adb {tool} failed with {status}");
+    }
+    anyhow::anyhow!("adb {tool} failed: {detail}")
+}
+pub fn shot(serial: &str) -> Result<(RgbaImage, f64)> {
     // exec-out mixes device warnings (e.g. multiple displays) into the PNG.
     // A non-PTY shell keeps stdout binary and routes diagnostics to stderr.
-    cmd.args(["shell", "-T", "screencap", "-p"]);
-    let output = cmd.output().map_err(|err| {
-        if err.kind() == std::io::ErrorKind::NotFound {
-            anyhow::anyhow!(
-                "adb not found on PATH; install Android platform-tools and ensure adb is on PATH"
-            )
-        } else {
-            anyhow::Error::new(err).context("failed to execute adb")
-        }
-    })?;
+    let output = command(serial)
+        .args(["shell", "-T", "screencap", "-p"])
+        .output()
+        .map_err(not_started)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let detail = match stderr.trim() {
@@ -29,26 +59,7 @@ pub fn shot(serial: Option<&str>) -> Result<(RgbaImage, f64)> {
                 .trim(),
             message => message,
         };
-        let lower = detail.to_ascii_lowercase();
-        if lower.contains("more than one device") {
-            anyhow::bail!(
-                "multiple adb devices attached; pass a serial with --adb <SERIAL> (see `adb devices`)"
-            );
-        }
-        if lower.contains("no devices/emulators found")
-            || (lower.contains("device") && lower.contains("not found"))
-        {
-            if let Some(serial) = serial {
-                anyhow::bail!("adb device '{serial}' not found; check `adb devices`");
-            }
-            anyhow::bail!(
-                "no adb device connected; connect an Android device or emulator and verify with `adb devices`"
-            );
-        }
-        if detail.is_empty() {
-            anyhow::bail!("adb screencap failed with {}", output.status);
-        }
-        anyhow::bail!("adb screencap failed: {detail}");
+        return Err(failure(serial, "screencap", detail, output.status));
     }
     ensure!(
         !output.stdout.is_empty(),

@@ -20,14 +20,25 @@ blazediff-interpret = "7.1.1"
 blazediff-shared = { version = "7.0.1", default-features = false }
 tempfile = "3"
 
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.4", default-features = false }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 miniscreenshot-wayland = "0.3.1"
-x11rb = { version = "0.13", features = ["randr", "xfixes"] }
+x11rb = { version = "0.13", features = ["composite", "randr", "shm", "xfixes"] }
+memmap2 = "0.9"
+rustix = { version = "1", features = ["pipe"] }
 swayipc = "4"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 screencapturekit = { version = "12.0.1", features = ["macos_14_0"] }
+objc2 = "0.6"
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "objc2-core-foundation", "objc2-core-media", "objc2-core-video"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
 
 [profile.dev]
 debug = "line-tables-only"

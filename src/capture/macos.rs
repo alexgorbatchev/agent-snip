@@ -45,41 +45,74 @@ pub fn windows() -> Result<Vec<WindowInfo>> {
         .map(info)
         .collect())
 }
+/// What to capture, at its full pixel size.
+pub struct Source {
+    pub filter: SCContentFilter,
+    pub scale: f64,
+    pub width: u32,
+    pub height: u32,
+}
+impl Source {
+    pub fn open(target: &Target) -> Result<Self> {
+        let c = content()?;
+        let filter = if target.app.is_some() || target.window.is_some() {
+            let w = c
+                .windows()
+                .into_iter()
+                .find(|w| w.is_on_screen() && matches(target, &info(w)))
+                .context("no matching visible window")?;
+            // A window filter asks the window server which displays the window
+            // spans, which aborts in a process that never connected to it. Any
+            // Core Graphics display query opens that connection.
+            // SAFETY: a read-only query with no arguments.
+            unsafe { CGMainDisplayID() };
+            SCContentFilter::create().with_window(&w).build()?
+        } else {
+            let displays = c.displays();
+            let index = target.screen.unwrap_or_else(|| {
+                displays
+                    .iter()
+                    .position(|d| d.frame().origin.x == 0. && d.frame().origin.y == 0.)
+                    .unwrap_or(0)
+            });
+            SCContentFilter::create()
+                .with_display(displays.get(index).context("unknown display")?)
+                .with_excluding_windows(&[])
+                .build()?
+        };
+        let info =
+            SCShareableContentInfo::for_filter(&filter).context("missing content dimensions")?;
+        let (width, height) = info.pixel_size();
+        Ok(Self {
+            filter,
+            scale: f64::from(info.point_pixel_scale()),
+            width,
+            height,
+        })
+    }
+    /// The requested display region in pixels, or the whole picture.
+    pub fn region(&self, target: &Target) -> Result<[u32; 4]> {
+        let Some(region) = &target.region else {
+            return Ok([0, 0, self.width, self.height]);
+        };
+        let region = numbers::<4>(region)?.map(|v| (f64::from(v) * self.scale).round() as u32);
+        ensure!(
+            fits(region, self.width, self.height),
+            "region outside captured output"
+        );
+        Ok(region)
+    }
+    pub fn configuration(&self, cursor: bool) -> SCStreamConfiguration {
+        SCStreamConfiguration::new()
+            .with_width(self.width)
+            .with_height(self.height)
+            .with_shows_cursor(cursor)
+    }
+}
 pub fn shot(args: &Capture) -> Result<(RgbaImage, f64)> {
-    let c = content()?;
-    let filter = if args.app.is_some() || args.window.is_some() {
-        let w = c
-            .windows()
-            .into_iter()
-            .find(|w| w.is_on_screen() && matches(args, &info(w)))
-            .context("no matching visible window")?;
-        // A window filter asks the window server which displays the window
-        // spans, which aborts in a process that never connected to it. Any
-        // Core Graphics display query opens that connection.
-        // SAFETY: a read-only query with no arguments.
-        unsafe { CGMainDisplayID() };
-        SCContentFilter::create().with_window(&w).build()?
-    } else {
-        let displays = c.displays();
-        let index = args.screen.unwrap_or_else(|| {
-            displays
-                .iter()
-                .position(|d| d.frame().origin.x == 0. && d.frame().origin.y == 0.)
-                .unwrap_or(0)
-        });
-        SCContentFilter::create()
-            .with_display(displays.get(index).context("unknown display")?)
-            .with_excluding_windows(&[])
-            .build()?
-    };
-    let info = SCShareableContentInfo::for_filter(&filter).context("missing content dimensions")?;
-    let scale = f64::from(info.point_pixel_scale());
-    let (w, h) = info.pixel_size();
-    let config = SCStreamConfiguration::new()
-        .with_width(w)
-        .with_height(h)
-        .with_shows_cursor(args.cursor);
-    let cg = SCScreenshotManager::capture_image(&filter, &config)
+    let source = Source::open(&args.target)?;
+    let region = source.region(&args.target)?;
+    let cg = SCScreenshotManager::capture_image(&source.filter, &source.configuration(args.cursor))
         .context("could not capture screenshot")?;
     let img = RgbaImage::from_raw(
         cg.width().try_into()?,
@@ -87,17 +120,7 @@ pub fn shot(args: &Capture) -> Result<(RgbaImage, f64)> {
         cg.rgba_data()?,
     )
     .context("invalid captured image")?;
-    Ok((
-        if let Some(s) = &args.region {
-            crop(
-                img,
-                numbers::<4>(s)?.map(|v| (f64::from(v) * scale).round() as u32),
-            )?
-        } else {
-            img
-        },
-        scale,
-    ))
+    Ok((crop(img, region)?, source.scale))
 }
 
 #[cfg(test)]

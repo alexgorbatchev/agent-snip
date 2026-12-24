@@ -1,7 +1,13 @@
 use super::*;
 use x11rb::{
     connection::Connection,
-    protocol::{randr::ConnectionExt as _, xfixes::ConnectionExt as _, xproto::*},
+    protocol::{
+        composite::{ConnectionExt as _, Redirect},
+        randr::ConnectionExt as _,
+        shm::ConnectionExt as _,
+        xfixes::ConnectionExt as _,
+        xproto::*,
+    },
     rust_connection::RustConnection,
 };
 fn connect() -> Result<(RustConnection, usize)> {
@@ -95,101 +101,265 @@ pub fn windows() -> Result<Vec<WindowInfo>> {
     }
 }
 pub fn shot(args: &Capture) -> Result<(RgbaImage, f64)> {
-    if wayland() {
-        return wayland_shot(args);
-    }
-    let (c, n) = connect()?;
-    let s = &c.setup().roots[n];
-    let root = s.root;
-    let (drawable, x, y, w, h, root_x, root_y) = if args.app.is_some() || args.window.is_some() {
-        let w = xwindows(&c, root)?
-            .into_iter()
-            .find(|w| matches(args, w))
-            .context("no matching visible window")?;
-        (
-            w.id,
-            0,
-            0,
-            w.frame[2].try_into()?,
-            w.frame[3].try_into()?,
-            w.frame[0],
-            w.frame[1],
-        )
-    } else if let Some(region) = &args.region {
-        let [x, y, w, h] = numbers(region)?;
-        let rx: i16 = x.try_into()?;
-        let ry: i16 = y.try_into()?;
-        (
-            root,
-            rx,
-            ry,
-            w.try_into()?,
-            h.try_into()?,
-            i32::from(rx),
-            i32::from(ry),
-        )
-    } else {
-        let monitors = c.randr_get_monitors(root, true)?.reply()?.monitors;
-        if monitors.is_empty() {
-            ensure!(args.screen.unwrap_or(0) == 0, "unknown display");
-            (root, 0, 0, s.width_in_pixels, s.height_in_pixels, 0, 0)
-        } else {
-            let index = args
-                .screen
-                .unwrap_or_else(|| monitors.iter().position(|m| m.primary).unwrap_or(0));
-            let m = monitors.get(index).context("unknown display")?;
-            (
-                root,
-                m.x,
-                m.y,
-                m.width,
-                m.height,
-                i32::from(m.x),
-                i32::from(m.y),
-            )
-        }
-    };
-    sized(w.into(), h.into())?;
-    let reply = c
-        .get_image(ImageFormat::Z_PIXMAP, drawable, x, y, w, h, u32::MAX)?
-        .reply()?;
-    let fmt = c
-        .setup()
-        .pixmap_formats
-        .iter()
-        .find(|f| f.depth == reply.depth)
-        .context("unknown X11 pixel depth")?;
-    let visual = s
-        .allowed_depths
-        .iter()
-        .flat_map(|d| &d.visuals)
-        .find(|v| v.visual_id == reply.visual)
-        .context("unknown X11 visual")?;
-    let bytes = usize::from(fmt.bits_per_pixel).div_ceil(8);
-    ensure!((2..=4).contains(&bytes), "unsupported indexed visual");
-    let stride = reply.data.len() / usize::from(h);
-    ensure!(stride >= usize::from(w) * bytes, "short X11 image");
-    let masks = [visual.red_mask, visual.green_mask, visual.blue_mask];
-    ensure!(masks.iter().all(|m| *m != 0), "indexed visual");
-    let mut img = RgbaImage::from_fn(w.into(), h.into(), |x, y| {
-        let offset = y as usize * stride + x as usize * bytes;
-        let mut val = 0;
-        for (n, b) in reply.data[offset..offset + bytes].iter().enumerate() {
-            let shift = if c.setup().image_byte_order == ImageOrder::LSB_FIRST {
-                n
+    Source::open(&args.target, args.cursor)?.grab()
+}
+/// An open target that yields its current picture on every grab.
+pub struct Source {
+    desktop: Desktop,
+    cursor: bool,
+}
+enum Desktop {
+    X11(Box<X11>),
+    Wayland(Box<Wayland>),
+}
+impl Source {
+    pub fn open(target: &Target, cursor: bool) -> Result<Self> {
+        Ok(Self {
+            desktop: if wayland() {
+                ensure!(!cursor, "--cursor is not supported on Wayland capture");
+                Desktop::Wayland(Box::new(Wayland::open(target)?))
             } else {
-                bytes - 1 - n
-            };
-            val |= u32::from(*b) << (8 * shift)
-        }
-        let [r, g, b] = masks
-            .map(|m| (((val & m) >> m.trailing_zeros()) * 255 / (m >> m.trailing_zeros())) as u8);
-        image::Rgba([r, g, b, 255])
-    });
-    if args.cursor {
-        composite_x11_cursor(&c, &mut img, (root_x, root_y))?;
+                Desktop::X11(Box::new(X11::open(target)?))
+            },
+            cursor,
+        })
     }
-    Ok((img, 1.))
+    pub fn grab(&mut self) -> Result<(RgbaImage, f64)> {
+        match &mut self.desktop {
+            Desktop::X11(x11) => Ok((x11.grab(self.cursor)?, 1.)),
+            Desktop::Wayland(wayland) => wayland.grab(),
+        }
+    }
+    /// Get ready for many grabs. On X11, windows that overlap a window target
+    /// stay out of its picture from here on.
+    pub fn prepare(&mut self) -> Result<()> {
+        if let Desktop::X11(x11) = &mut self.desktop {
+            if x11.window {
+                x11.isolate()?;
+            }
+            // Remote displays can't share memory; their pictures arrive in replies.
+            x11.shared = x11.share().ok();
+        }
+        Ok(())
+    }
+    /// Limit later grabs to a part of the target that lies inside it.
+    pub fn narrow(&mut self, area: [u32; 4]) {
+        match &mut self.desktop {
+            Desktop::X11(x11) => {
+                let [x, y, w, h] = area.map(|n| n as i32);
+                x11.area = [x11.area[0] + x, x11.area[1] + y, w, h];
+            }
+            Desktop::Wayland(wayland) => wayland.part = Some(area),
+        }
+    }
+}
+struct X11 {
+    connection: RustConnection,
+    screen: usize,
+    /// A window, or the root window for displays and regions.
+    drawable: u32,
+    window: bool,
+    /// Position and size inside the drawable.
+    area: [i32; 4],
+    shared: Option<Shared>,
+}
+/// Memory the server writes pictures to, which saves many round trips.
+struct Shared {
+    segment: u32,
+    memory: memmap2::Mmap,
+}
+impl X11 {
+    fn open(target: &Target) -> Result<Self> {
+        let (c, screen) = connect()?;
+        let s = &c.setup().roots[screen];
+        let root = s.root;
+        let window = target.app.is_some() || target.window.is_some();
+        let (drawable, area) = if window {
+            let w = xwindows(&c, root)?
+                .into_iter()
+                .find(|w| matches(target, w))
+                .context("no matching visible window")?;
+            (w.id, [0, 0, w.frame[2], w.frame[3]])
+        } else if let Some(region) = &target.region {
+            let [x, y, w, h] = numbers(region)?;
+            // X11 positions are 16-bit.
+            let (x, y) = (i16::try_from(x)?, i16::try_from(y)?);
+            let (w, h) = (u16::try_from(w)?, u16::try_from(h)?);
+            (root, [x.into(), y.into(), w.into(), h.into()])
+        } else {
+            let monitors = c.randr_get_monitors(root, true)?.reply()?.monitors;
+            if monitors.is_empty() {
+                ensure!(target.screen.unwrap_or(0) == 0, "unknown display");
+                (
+                    root,
+                    [0, 0, s.width_in_pixels.into(), s.height_in_pixels.into()],
+                )
+            } else {
+                let index = target
+                    .screen
+                    .unwrap_or_else(|| monitors.iter().position(|m| m.primary).unwrap_or(0));
+                let m = monitors.get(index).context("unknown display")?;
+                (
+                    root,
+                    [m.x.into(), m.y.into(), m.width.into(), m.height.into()],
+                )
+            }
+        };
+        sized(area[2].try_into()?, area[3].try_into()?)?;
+        Ok(Self {
+            connection: c,
+            screen,
+            drawable,
+            window,
+            area,
+            shared: None,
+        })
+    }
+    fn share(&self) -> Result<Shared> {
+        let c = &self.connection;
+        let size = u32::try_from(self.area[2])? * u32::try_from(self.area[3])? * 4;
+        c.shm_query_version()?.reply()?;
+        let segment = c.generate_id()?;
+        let reply = c.shm_create_segment(segment, size, false)?.reply()?;
+        let file = std::fs::File::from(reply.shm_fd);
+        // SAFETY: the server allocated the segment for this connection, keeps its
+        // size, and writes to it only while a request made by `picture` is pending.
+        let memory = unsafe { memmap2::MmapOptions::new().len(size as usize).map(&file)? };
+        Ok(Shared { segment, memory })
+    }
+    /// Raw pixels with their depth and visual.
+    fn picture(&self, x: i16, y: i16, w: u16, h: u16) -> Result<(Vec<u8>, u8, u32)> {
+        let c = &self.connection;
+        let format = ImageFormat::Z_PIXMAP;
+        if let Some(Shared { segment, memory }) = &self.shared {
+            let reply = c
+                .shm_get_image(
+                    self.drawable,
+                    x,
+                    y,
+                    w,
+                    h,
+                    u32::MAX,
+                    format.into(),
+                    *segment,
+                    0,
+                )?
+                .reply()?;
+            let data = memory
+                .get(..reply.size as usize)
+                .context("short X11 image")?;
+            return Ok((data.to_vec(), reply.depth, reply.visual));
+        }
+        let reply = c
+            .get_image(format, self.drawable, x, y, w, h, u32::MAX)?
+            .reply()?;
+        Ok((reply.data, reply.depth, reply.visual))
+    }
+    /// Give the window its own storage. The server removes it again when this
+    /// connection closes, however that happens.
+    fn isolate(&self) -> Result<()> {
+        let c = &self.connection;
+        let missing = "recording a window needs the X11 Composite extension, which keeps other windows out of the picture; use --region or --screen instead";
+        c.composite_query_version(0, 4)
+            .context(missing)?
+            .reply()
+            .context(missing)?;
+        c.composite_redirect_window(self.drawable, Redirect::AUTOMATIC)?
+            .check()
+            .context("could not isolate the window")?;
+        // Parts that were covered are blank until the application redraws them.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Ok(())
+    }
+    fn grab(&self, cursor: bool) -> Result<RgbaImage> {
+        let c = &self.connection;
+        let [x, y, w, h] = self.area;
+        if !self.window {
+            let mut img = self.read(self.area)?;
+            if cursor {
+                composite_x11_cursor(c, &mut img, (x, y))?;
+            }
+            return Ok(img);
+        }
+        // The window may be resized or moved while it is being recorded.
+        let gone = "the window was closed or hidden";
+        let root = c.setup().roots[self.screen].root;
+        let now = c.get_geometry(self.drawable)?.reply().context(gone)?;
+        let (seen_w, seen_h) = (
+            w.min(i32::from(now.width) - x),
+            h.min(i32::from(now.height) - y),
+        );
+        let mut img = if seen_w <= 0 || seen_h <= 0 {
+            RgbaImage::from_pixel(w as u32, h as u32, image::Rgba([0, 0, 0, 255]))
+        } else {
+            let seen = self.read([x, y, seen_w, seen_h]).context(gone)?;
+            if (seen_w, seen_h) == (w, h) {
+                seen
+            } else {
+                let mut img =
+                    RgbaImage::from_pixel(w as u32, h as u32, image::Rgba([0, 0, 0, 255]));
+                imageops::replace(&mut img, &seen, 0, 0);
+                img
+            }
+        };
+        if cursor {
+            let at = c
+                .translate_coordinates(self.drawable, root, 0, 0)?
+                .reply()
+                .context(gone)?;
+            let origin = (i32::from(at.dst_x) + x, i32::from(at.dst_y) + y);
+            composite_x11_cursor(c, &mut img, origin)?;
+        }
+        Ok(img)
+    }
+    fn read(&self, [x, y, w, h]: [i32; 4]) -> Result<RgbaImage> {
+        let c = &self.connection;
+        let s = &c.setup().roots[self.screen];
+        let (w, h) = (u16::try_from(w)?, u16::try_from(h)?);
+        let (mut data, depth, visual) = self.picture(x.try_into()?, y.try_into()?, w, h)?;
+        let fmt = c
+            .setup()
+            .pixmap_formats
+            .iter()
+            .find(|f| f.depth == depth)
+            .context("unknown X11 pixel depth")?;
+        let visual = s
+            .allowed_depths
+            .iter()
+            .flat_map(|d| &d.visuals)
+            .find(|v| v.visual_id == visual)
+            .context("unknown X11 visual")?;
+        let bytes = usize::from(fmt.bits_per_pixel).div_ceil(8);
+        ensure!((2..=4).contains(&bytes), "unsupported indexed visual");
+        let stride = data.len() / usize::from(h);
+        ensure!(stride >= usize::from(w) * bytes, "short X11 image");
+        let masks = [visual.red_mask, visual.green_mask, visual.blue_mask];
+        ensure!(masks.iter().all(|m| *m != 0), "indexed visual");
+        let little = c.setup().image_byte_order == ImageOrder::LSB_FIRST;
+        if little
+            && bytes == 4
+            && stride == usize::from(w) * 4
+            && masks == [0xff_0000, 0xff00, 0xff]
+        {
+            // The common layout only needs its color bytes swapped.
+            for pixel in data.as_chunks_mut::<4>().0 {
+                *pixel = [pixel[2], pixel[1], pixel[0], 255];
+            }
+            return RgbaImage::from_raw(w.into(), h.into(), data).context("short X11 image");
+        }
+        Ok(RgbaImage::from_fn(w.into(), h.into(), |x, y| {
+            let offset = y as usize * stride + x as usize * bytes;
+            let mut val = 0;
+            for (n, b) in data[offset..offset + bytes].iter().enumerate() {
+                let shift = if little { n } else { bytes - 1 - n };
+                val |= u32::from(*b) << (8 * shift)
+            }
+            let [r, g, b] = masks.map(|m| {
+                (((val & m) >> m.trailing_zeros()) * 255 / (m >> m.trailing_zeros())) as u8
+            });
+            image::Rgba([r, g, b, 255])
+        }))
+    }
 }
 struct CursorSprite<'a> {
     x: i32,
@@ -294,53 +464,71 @@ fn composite_cursor(
     }
     Ok(())
 }
-fn wayland_shot(args: &Capture) -> Result<(RgbaImage, f64)> {
-    ensure!(!args.cursor, "--cursor is not supported on Wayland capture");
-    use miniscreenshot_wayland::WaylandCapture;
-    let mut backend = WaylandCapture::connect()
-        .context("connect to a wlroots compositor with screencopy support")?;
-    let mut index = args.screen.unwrap_or(0);
-    let mut region = args.region.as_deref().map(numbers::<4>).transpose()?;
-    let outputs = super::outputs::list()?;
-    if args.app.is_some() || args.window.is_some() {
-        let w = sway_windows()?
-            .into_iter()
-            .find(|w| matches(args, w))
-            .context("no matching visible window")?;
-        let [x, y, width, height] = w.frame;
-        let o = swayipc::Connection::new()?
-            .get_outputs()?
-            .into_iter()
-            .find(|o| {
-                let r = o.rect;
-                x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
-            })
-            .context("window outside output")?;
-        index = outputs
-            .iter()
-            .position(|o2| o2.name == o.name)
-            .context("window output unavailable")?;
-        region = Some([
-            (x - o.rect.x).try_into()?,
-            (y - o.rect.y).try_into()?,
-            width.try_into()?,
-            height.try_into()?,
-        ])
+struct Wayland {
+    backend: miniscreenshot_wayland::WaylandCapture,
+    index: usize,
+    output: super::outputs::Output,
+    /// Rectangle in the output's logical points.
+    region: Option<[u32; 4]>,
+    /// Pixel rectangle inside the region.
+    part: Option<[u32; 4]>,
+}
+impl Wayland {
+    fn open(target: &Target) -> Result<Self> {
+        let backend = miniscreenshot_wayland::WaylandCapture::connect()
+            .context("connect to a wlroots compositor with screencopy support")?;
+        let mut index = target.screen.unwrap_or(0);
+        let mut region = target.region.as_deref().map(numbers::<4>).transpose()?;
+        let mut outputs = super::outputs::list()?;
+        if target.app.is_some() || target.window.is_some() {
+            let w = sway_windows()?
+                .into_iter()
+                .find(|w| matches(target, w))
+                .context("no matching visible window")?;
+            let [x, y, width, height] = w.frame;
+            let o = swayipc::Connection::new()?
+                .get_outputs()?
+                .into_iter()
+                .find(|o| {
+                    let r = o.rect;
+                    x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
+                })
+                .context("window outside output")?;
+            index = outputs
+                .iter()
+                .position(|o2| o2.name == o.name)
+                .context("window output unavailable")?;
+            region = Some([
+                (x - o.rect.x).try_into()?,
+                (y - o.rect.y).try_into()?,
+                width.try_into()?,
+                height.try_into()?,
+            ])
+        }
+        ensure!(index < outputs.len(), "unknown Wayland output");
+        Ok(Self {
+            backend,
+            index,
+            output: outputs.swap_remove(index),
+            region,
+            part: None,
+        })
     }
-    let output = outputs.get(index).context("unknown Wayland output")?;
-    let shot = backend.capture_output(index)?;
-    let img = RgbaImage::from_raw(shot.width(), shot.height(), shot.data().to_vec())
-        .context("invalid Wayland image")?;
-    let img = output.orient(img);
-    let scale = output.scale(&img);
-    Ok((
-        if let Some(r) = region {
-            crop(img, r.map(|v| (f64::from(v) * scale).round() as u32))?
-        } else {
-            img
-        },
-        scale,
-    ))
+    fn grab(&mut self) -> Result<(RgbaImage, f64)> {
+        let shot = self.backend.capture_output(self.index)?;
+        let (w, h) = (shot.width(), shot.height());
+        let img =
+            RgbaImage::from_raw(w, h, shot.data().to_vec()).context("invalid Wayland image")?;
+        let mut img = self.output.orient(img);
+        let scale = self.output.scale(&img);
+        if let Some(r) = self.region {
+            img = crop(img, r.map(|v| (f64::from(v) * scale).round() as u32))?;
+        }
+        if let Some(part) = self.part {
+            img = crop(img, part)?;
+        }
+        Ok((img, scale))
+    }
 }
 
 #[cfg(test)]

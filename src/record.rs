@@ -215,6 +215,7 @@ pub fn record(args: Record) -> Result<Value> {
         }
     })?;
     let facts = mp4::inspect(&video).context("the recorder wrote an unreadable video")?;
+    ensure!(facts.duration > 0., "the recorder wrote an empty video");
     let bytes = std::fs::metadata(&video)?.len();
     std::fs::rename(&video, &path).with_context(|| format!("cannot write {}", path_text(&path)))?;
     if let Some(reserved) = reserved {

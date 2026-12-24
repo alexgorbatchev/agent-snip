@@ -100,7 +100,7 @@ pub fn convert(
     output: &Path,
 ) -> Result<()> {
     let filter = format!(
-        "setpts=PTS-STARTPTS,fps={fps},tpad=stop=-1:stop_mode=clone,{}",
+        "setpts=PTS-STARTPTS,fps={fps}:eof_action=pass,tpad=stop=-1:stop_mode=clone,{}",
         filter(Some(area), area[2], area[3])
     );
     let source = source.to_str().context("temporary path is not UTF-8")?;

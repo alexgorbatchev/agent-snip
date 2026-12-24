@@ -1414,7 +1414,7 @@ cat "{video}" > "$last"
     assert!(sent.contains("screenrecord --time-limit 3 "), "{sent}");
     assert!(sent.contains("rm -f $f"), "{sent}");
     let encoded = fs::read_to_string(at("ffmpeg-args")).unwrap();
-    assert!(encoded.contains("fps=30,"), "{encoded}");
+    assert!(encoded.contains("fps=30:eof_action=pass,"), "{encoded}");
     assert!(encoded.contains("-frames:v 45 "), "{encoded}");
 
     // A box is cropped at full resolution, with odd sizes padded by a pixel.

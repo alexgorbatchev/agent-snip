@@ -6,6 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 pub struct Facts {
     pub width: u32,
     pub height: u32,
+    /// Zero when the only frame has no successor.
     pub duration: f64,
     pub frames: u64,
 }
@@ -60,7 +61,7 @@ fn video(track: &[u8]) -> Option<Facts> {
         .filter_map(|entry| u32_at(entry, 0))
         .map(u64::from)
         .sum();
-    (timescale > 0 && length > 0 && frames > 0).then(|| Facts {
+    (timescale > 0 && frames > 0).then(|| Facts {
         width: size >> 16,
         height: size & 0xffff,
         duration: length as f64 / f64::from(timescale),
@@ -113,6 +114,16 @@ mod tests {
                 frames: 30,
             }
         );
+    }
+
+    #[test]
+    fn accepts_a_still_screen_recorded_as_one_frame() {
+        let mut bytes = std::fs::read(SAMPLE).unwrap();
+        let header = bytes.windows(4).position(|w| w == b"mdhd").unwrap() + 4;
+        bytes[header + 16..header + 20].fill(0);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), &bytes).unwrap();
+        assert_eq!(inspect(file.path()).unwrap().duration, 0.);
     }
 
     #[test]

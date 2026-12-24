@@ -36,6 +36,7 @@ dependencies = [
  "clap",
  "cli-command-kit",
  "image",
+ "libc",
  "memmap2",
  "miniscreenshot-wayland",
  "objc2",

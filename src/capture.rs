@@ -14,7 +14,7 @@ pub use macos::windows;
 pub fn shot(args: &Capture) -> Result<(RgbaImage, f64)> {
     if let Some(serial) = &args.target.adb {
         ensure!(!args.cursor, "--cursor is not supported with --adb capture");
-        return adb::shot(serial);
+        return adb::shot(serial, |command| command.output());
     }
     #[cfg(target_os = "linux")]
     {

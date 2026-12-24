@@ -57,13 +57,13 @@ one repeated pixel, because H.264 needs even sizes) and `missed_frames` (slots t
 frame because a busy Linux machine was late; `null` on macOS and Android, which don't report it). If it
 is high, lower `--fps` or record a smaller `--box`.
 
-Exit 2 also covers interruption (SIGINT, SIGTERM, SIGHUP), a target that closes, and a recording that
+Exit 2 also covers interruption (SIGINT, SIGTERM, SIGHUP), a window that closes on macOS or X11, and a recording that
 cannot finish in time; none leaves a video, helper process or device file.
 
 - Linux desktops and `--adb` need `ffmpeg` with `libx264` on `PATH`. The Mac's own screen does not.
 - Window recordings leave out overlapping windows on macOS and X11 (Composite extension required).
   macOS can include child windows. On Wayland (wlroots only) they show the visible contents of the
-  window's starting rectangle, overlaps included; keep the window on top and still.
+  window's starting rectangle, overlaps included, even after the window closes; keep it on top and still.
 - The frame size is fixed at the start. Keep the window's size and the device's rotation unchanged.
 - `--adb` records the whole device screen, notifications included; protected content is black.
 

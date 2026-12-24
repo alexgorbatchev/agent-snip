@@ -77,17 +77,19 @@ fn encode(
     frames: u64,
     args: &Record,
 ) -> Result<()> {
-    let mut timeline = Timeline::new(frames);
+    let mut timeline = Timeline::<Buffer>::new(frames);
     // The first frame's display time, and when it arrived here.
     let mut origin: Option<(f64, Instant)> = None;
     let opened = Instant::now();
     loop {
         job.check()?;
         if let Some((_, arrived)) = origin {
-            // Unchanged content sends no frames, so the clock ends the recording.
+            // Unchanged content sends no frames, so the clock moves the video on.
             // The margin lets frames that were shown in time still arrive.
-            if arrived.elapsed().as_secs_f64() > args.duration + 0.1 {
-                break;
+            let passed = arrived.elapsed().as_secs_f64() - 0.1;
+            let until = (passed * f64::from(args.fps)).max(0.) as u64;
+            if let Some((buffer, count)) = timeline.hold(until) {
+                writer.append(job, buffer, count)?;
             }
         } else {
             ensure!(
@@ -107,7 +109,14 @@ fn encode(
                 }
             }
             Ok(Event::Stopped(error)) => anyhow::bail!("macOS stopped the recording: {error}"),
-            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Timeout) => {
+                // Every frame that arrived in time is handled by now.
+                if origin.is_some_and(|(_, arrived)| {
+                    arrived.elapsed().as_secs_f64() > args.duration + 0.1
+                }) {
+                    break;
+                }
+            }
             Err(RecvTimeoutError::Disconnected) => anyhow::bail!("the recording stream ended"),
         }
     }

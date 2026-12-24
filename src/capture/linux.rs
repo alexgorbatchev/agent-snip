@@ -232,7 +232,7 @@ impl X11 {
         let c = &self.connection;
         let format = ImageFormat::Z_PIXMAP;
         if let Some(Shared { segment, memory }) = &self.shared {
-            let reply = c
+            let shared = c
                 .shm_get_image(
                     self.drawable,
                     x,
@@ -244,11 +244,15 @@ impl X11 {
                     *segment,
                     0,
                 )?
-                .reply()?;
-            let data = memory
-                .get(..reply.size as usize)
-                .context("short X11 image")?;
-            return Ok((data.to_vec(), reply.depth, reply.visual));
+                .reply();
+            // Shared memory refuses parts of a window that are off the screen,
+            // which a plain request can read.
+            if let Ok(reply) = shared {
+                let data = memory
+                    .get(..reply.size as usize)
+                    .context("short X11 image")?;
+                return Ok((data.to_vec(), reply.depth, reply.visual));
+            }
         }
         let reply = c
             .get_image(format, self.drawable, x, y, w, h, u32::MAX)?
@@ -273,7 +277,7 @@ impl X11 {
     }
     fn grab(&self, cursor: bool) -> Result<RgbaImage> {
         let c = &self.connection;
-        let [x, y, w, h] = self.area;
+        let [x, y, ..] = self.area;
         if !self.window {
             let mut img = self.read(self.area)?;
             if cursor {
@@ -281,34 +285,39 @@ impl X11 {
             }
             return Ok(img);
         }
-        // The window may be resized or moved while it is being recorded.
         let gone = "the window was closed or hidden";
-        let root = c.setup().roots[self.screen].root;
-        let now = c.get_geometry(self.drawable)?.reply().context(gone)?;
-        let (seen_w, seen_h) = (
-            w.min(i32::from(now.width) - x),
-            h.min(i32::from(now.height) - y),
-        );
-        let mut img = if seen_w <= 0 || seen_h <= 0 {
-            RgbaImage::from_pixel(w as u32, h as u32, image::Rgba([0, 0, 0, 255]))
-        } else {
-            let seen = self.read([x, y, seen_w, seen_h]).context(gone)?;
-            if (seen_w, seen_h) == (w, h) {
-                seen
-            } else {
-                let mut img =
-                    RgbaImage::from_pixel(w as u32, h as u32, image::Rgba([0, 0, 0, 255]));
-                imageops::replace(&mut img, &seen, 0, 0);
-                img
-            }
-        };
+        // The window can shrink between reading its size and its picture.
+        let mut img = self
+            .visible()
+            .or_else(|_| self.visible())
+            .or_else(|_| self.visible())
+            .context(gone)?;
         if cursor {
+            let root = c.setup().roots[self.screen].root;
             let at = c
                 .translate_coordinates(self.drawable, root, 0, 0)?
                 .reply()
                 .context(gone)?;
             let origin = (i32::from(at.dst_x) + x, i32::from(at.dst_y) + y);
             composite_x11_cursor(c, &mut img, origin)?;
+        }
+        Ok(img)
+    }
+    /// The window's part of the area at its current size, on black.
+    fn visible(&self) -> Result<RgbaImage> {
+        let c = &self.connection;
+        let [x, y, w, h] = self.area;
+        let now = c.get_geometry(self.drawable)?.reply()?;
+        let (seen_w, seen_h) = (
+            w.min(i32::from(now.width) - x),
+            h.min(i32::from(now.height) - y),
+        );
+        if (seen_w, seen_h) == (w, h) {
+            return self.read(self.area);
+        }
+        let mut img = RgbaImage::from_pixel(w as u32, h as u32, image::Rgba([0, 0, 0, 255]));
+        if seen_w > 0 && seen_h > 0 {
+            imageops::replace(&mut img, &self.read([x, y, seen_w, seen_h])?, 0, 0);
         }
         Ok(img)
     }

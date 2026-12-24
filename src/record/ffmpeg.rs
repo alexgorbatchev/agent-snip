@@ -1,6 +1,5 @@
 //! The external encoder for Linux desktops and Android recordings.
 use super::*;
-use std::{fs::File, process::Stdio};
 #[cfg(target_os = "linux")]
 use std::{
     io::Write,
@@ -8,10 +7,9 @@ use std::{
 };
 
 /// Fail before anything is recorded when the encoder is unavailable.
-pub fn find() -> Result<()> {
-    let output = Command::new("ffmpeg")
-        .args(["-hide_banner", "-nostdin", "-encoders"])
-        .output()
+pub fn find(job: &Job) -> Result<()> {
+    let output = job
+        .output(Command::new("ffmpeg").args(["-hide_banner", "-nostdin", "-encoders"]))
         .map_err(|err| {
             if err.kind() == std::io::ErrorKind::NotFound {
                 anyhow::anyhow!(

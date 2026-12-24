@@ -29,6 +29,17 @@ wait
 clean
 "$bin" screen record --adb "$serial" --duration 1 --fps 30 --box 11,101,301,201 --json -o "$dir/box.mp4" |
   jq -e '.width == 302 and .height == 202 and .frames == 30'
+# Cancelled at any point of the start, the device is clean again.
+for delay in 0.3 0.6 0.8 1 1.3; do
+  "$bin" screen record --adb "$serial" --duration 60 -o "$dir/none.mp4" &
+  recorder=$!
+  sleep "$delay"
+  kill -INT "$recorder"
+  wait "$recorder" || true
+  recorder=''
+  sleep 3
+  clean
+done
 "$bin" screen record --adb "$serial" --duration 60 -o "$dir/none.mp4" &
 recorder=$!
 sleep 5

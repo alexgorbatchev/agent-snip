@@ -1,7 +1,9 @@
 //! Bounded screen recordings, written as constant frame rate H.264 MP4 files.
 use super::*;
 use std::{
-    process::{Child, Command, ExitStatus},
+    fs::File,
+    io::{Read, Seek},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -81,6 +83,15 @@ impl<T> Timeline<T> {
             None
         }
     }
+    /// Lets the pending frame cover the slots before `until`, so that a long
+    /// still period is written as it passes and not all at its end.
+    #[cfg(any(target_os = "macos", test))]
+    fn hold(&mut self, until: u64) -> Option<(&T, u64)> {
+        let (at, item) = self.pending.as_mut()?;
+        let count = until.min(self.total).checked_sub(*at).filter(|n| *n > 0)?;
+        *at += count;
+        Some((item, count))
+    }
     fn finish(self) -> Option<(T, u64)> {
         self.pending.map(|(at, item)| (item, self.total - at))
     }
@@ -112,6 +123,29 @@ impl Job {
             std::thread::sleep(POLL);
         }
     }
+    /// Like `Command::output`, but ends the process when the job is cancelled.
+    fn output(&self, command: &mut Command) -> std::io::Result<Output> {
+        let (mut stdout, mut stderr) = (tempfile::tempfile()?, tempfile::tempfile()?);
+        let mut child = Running(
+            command
+                .stdin(Stdio::null())
+                .stdout(stdout.try_clone()?)
+                .stderr(stderr.try_clone()?)
+                .spawn()?,
+        );
+        let status = self.wait(&mut child).map_err(std::io::Error::other)?;
+        let read = |file: &mut File| {
+            let mut data = vec![];
+            file.rewind()?;
+            file.read_to_end(&mut data)?;
+            std::io::Result::Ok(data)
+        };
+        Ok(Output {
+            status,
+            stdout: read(&mut stdout)?,
+            stderr: read(&mut stderr)?,
+        })
+    }
 }
 
 /// Run a recorder on its own thread, so that neither a signal nor a stuck
@@ -128,12 +162,15 @@ fn supervise<T: Send + 'static>(
     std::thread::spawn(move || {
         let _ = send.send(work(&shared));
     });
+    const INTERRUPTED: &str = "recording interrupted; no video was saved";
     let reason = loop {
         match results.recv_timeout(POLL) {
+            // Ctrl+C reaches helper processes too, so their failure can come first.
+            Ok(Err(_)) if interrupted.load(Ordering::Relaxed) => break INTERRUPTED.to_owned(),
             Ok(result) => return result,
             Err(RecvTimeoutError::Disconnected) => anyhow::bail!("the recorder crashed"),
             Err(RecvTimeoutError::Timeout) if interrupted.load(Ordering::Relaxed) => {
-                break "recording interrupted; no video was saved".to_owned();
+                break INTERRUPTED.to_owned();
             }
             Err(RecvTimeoutError::Timeout) if started.elapsed() > limit => {
                 break format!(
@@ -150,6 +187,17 @@ fn supervise<T: Send + 'static>(
     anyhow::bail!(reason)
 }
 
+/// Whether the caller, such as `nohup`, asked to ignore hangups.
+fn ignores_hangup() -> bool {
+    // SAFETY: a null new action only queries; the old one is written in full
+    // when the call succeeds, and all-zero bytes are a valid value for it.
+    unsafe {
+        let mut current: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut current) == 0
+            && current.sa_sigaction == libc::SIG_IGN
+    }
+}
+
 fn watch_signals() -> Result<Arc<AtomicBool>> {
     use signal_hook::{
         consts::{SIGHUP, SIGINT, SIGTERM},
@@ -159,6 +207,9 @@ fn watch_signals() -> Result<Arc<AtomicBool>> {
     // Later signals change nothing: supervision already ends within seconds, and
     // exiting sooner would leave unfinished files behind.
     for signal in [SIGHUP, SIGINT, SIGTERM] {
+        if signal == SIGHUP && ignores_hangup() {
+            continue;
+        }
         flag::register(signal, interrupted.clone())?;
     }
     Ok(interrupted)
@@ -265,6 +316,20 @@ mod tests {
         assert_eq!(t.push(10, "late"), None);
         assert_eq!(t.finish(), Some(("d", 6)));
         assert_eq!(Timeline::<u8>::new(3).finish(), None);
+    }
+
+    #[test]
+    fn timeline_writes_a_still_period_as_it_passes() {
+        let mut t = Timeline::new(10);
+        assert_eq!(t.hold(4), None);
+        t.push(0, "a");
+        assert_eq!(t.hold(4), Some((&"a", 4)));
+        assert_eq!(t.hold(4), None);
+        // A frame for a slot that is already written shows from the next one.
+        assert_eq!(t.push(3, "b"), None);
+        assert_eq!(t.push(6, "c"), Some(("b", 2)));
+        assert_eq!(t.hold(99), Some((&"c", 4)));
+        assert_eq!(t.finish(), Some(("c", 0)));
     }
 
     #[test]

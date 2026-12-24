@@ -4,7 +4,7 @@ bin=/usr/local/bin/agent-snip
 export AGENT=1
 mkdir -m 700 -p "$XDG_RUNTIME_DIR"
 wait_window() {
-  for _ in $(seq 1 100); do
+  for _ in $(seq 1 300); do
     id=$("$bin" window list 2>/dev/null | jq -r '.[] | select(.title=="SnipFixture") | .id' | head -1)
     [ -z "$id" ] || return 0
     sleep .1
@@ -97,6 +97,10 @@ if [ "$1" = x11 ]; then
   xdotool windowsize "$id" 60 30
   wait "$recorder"
   jq -e --argjson size "$size" '.box == $size and .frames == 20' /tmp/resized.json
+  # A window partly off the screen is recorded whole.
+  xdotool windowmove "$id" -20 -10
+  "$bin" screen record --window "$id" --duration 0.5 --fps 10 -o /tmp/edge.mp4 | jq -e '.frames == 5'
+  xdotool windowmove "$id" 10 10
   xmessage -title SnipGone gone >/dev/null 2>&1 &
   gone=$!
   for _ in $(seq 1 100); do

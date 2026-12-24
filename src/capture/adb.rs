@@ -1,7 +1,7 @@
 use super::*;
 use image::{DynamicImage, ImageDecoder};
 use std::io::Cursor;
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Output};
 
 /// An adb command for the chosen device. An empty serial means the only one.
 pub fn command(serial: &str) -> Command {
@@ -43,13 +43,15 @@ pub fn failure(serial: &str, tool: &str, detail: &str, status: ExitStatus) -> an
     }
     anyhow::anyhow!("adb {tool} failed: {detail}")
 }
-pub fn shot(serial: &str) -> Result<(RgbaImage, f64)> {
+/// Take a screenshot, running the adb command with `run`.
+pub fn shot(
+    serial: &str,
+    run: impl FnOnce(&mut Command) -> std::io::Result<Output>,
+) -> Result<(RgbaImage, f64)> {
     // exec-out mixes device warnings (e.g. multiple displays) into the PNG.
     // A non-PTY shell keeps stdout binary and routes diagnostics to stderr.
-    let output = command(serial)
-        .args(["shell", "-T", "screencap", "-p"])
-        .output()
-        .map_err(not_started)?;
+    let output =
+        run(command(serial).args(["shell", "-T", "screencap", "-p"])).map_err(not_started)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let detail = match stderr.trim() {

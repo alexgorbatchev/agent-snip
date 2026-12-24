@@ -3,7 +3,7 @@ use super::*;
 use capture::linux::Source;
 
 pub fn record(job: &Job, args: &Record, frames: u64, output: &Path) -> Result<Recorded> {
-    ffmpeg::find()?;
+    ffmpeg::find(job)?;
     let mut source = Source::open(&args.target, args.cursor)?;
     source.prepare()?;
     let (first, _) = source.grab()?;

@@ -1,7 +1,6 @@
 //! Record a device over adb with Android's own `screenrecord`.
 use super::*;
 use capture::adb;
-use std::{fs::File, process::Stdio};
 
 /// Android's recorder refuses a longer limit.
 const LONGEST: f64 = 180.;
@@ -9,12 +8,24 @@ const LONGEST: f64 = 180.;
 /// `screenrecord` needs a seekable file, so the video is briefly on the device.
 /// Once the recorder has opened it, the shell opens it too and deletes its
 /// name: the storage is freed when both end, whatever ends them. adbd sends the
-/// shell a hangup when the connection drops, which stops the recorder.
+/// shell a hangup when the connection drops, which stops the recorder. A
+/// recorder that is still starting misses the first request and can create its
+/// file late, so the name is deleted only after the recorder has ended.
 fn script(token: &str, seconds: u32) -> String {
     format!(
         "f=/data/local/tmp/agent-snip-{token}.mp4
 p=
-stop() {{ [ -z \"$p\" ] || kill -INT $p 2>/dev/null; rm -f $f; exit 1; }}
+stop() {{
+  trap '' HUP INT TERM PIPE
+  if [ -n \"$p\" ]; then
+    n=0
+    while [ $n -lt 20 ] && kill -INT $p 2>/dev/null; do sleep 0.1; n=$((n+1)); done
+    kill -KILL $p 2>/dev/null
+    wait $p
+  fi
+  rm -f $f
+  exit 1
+}}
 trap stop HUP INT TERM PIPE
 screenrecord --time-limit {seconds} $f >&2 &
 p=$!
@@ -34,10 +45,10 @@ pub fn record(
     frames: u64,
     output: &Path,
 ) -> Result<Recorded> {
-    ffmpeg::find()?;
+    ffmpeg::find(job)?;
     // A screenshot gives the size in the current rotation, reports connection
     // problems, and lets a wrong box fail before the recording starts.
-    let (image, scale) = adb::shot(serial)?;
+    let (image, scale) = adb::shot(serial, |command| job.output(command))?;
     let (width, height) = (image.width() & !1, image.height() & !1);
     let area = select(args.area.as_deref(), width, height)?;
     job.check()?;

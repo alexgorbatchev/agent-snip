@@ -1498,6 +1498,29 @@ cat "{video}" > "$last"
     let pid = fs::read_to_string(at("pid")).unwrap();
     assert!(!signal(&["-0", pid.trim()]).success(), "adb still runs");
     assert_eq!(entries(&at("tmp/agent-snip")), 1);
+
+    // A caller that ignores hangups, such as nohup, keeps its recording.
+    fs::remove_file(at("pid")).unwrap();
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "trap '' HUP; exec \"$0\" \"$@\""])
+        .arg(env!("CARGO_BIN_EXE_agent-snip"))
+        .args(["screen", "record", "--adb", "--duration", "60"])
+        .env("PATH", &ok)
+        .env("TMPDIR", at("tmp"))
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while !at("pid").exists() {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let id = child.id().to_string();
+    assert!(signal(&["-HUP", &id]).success());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(child.try_wait().unwrap().is_none(), "ended by a hangup");
+    assert!(signal(&["-TERM", &id]).success());
+    assert_eq!(child.wait().unwrap().code(), Some(2));
 }
 
 #[test]
